@@ -1,7 +1,10 @@
+import base64
 import logging
+import mimetypes
 import os
 import re
-from typing import Any, Dict, Optional
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
 import httpx
 
 try:
@@ -63,9 +66,41 @@ def _extract_greenhouse_board_and_job(
     return board_token, job_id
 
 
-def _build_submission_payload(application: ApplicationData) -> Dict[str, Any]:
-    """Builds a canonical structured JSON submission payload."""
+def _read_resume_attachment(application: ApplicationData) -> Optional[Tuple[str, bytes, str]]:
+    """
+    Loads the candidate's actual uploaded resume file copy if present on disk.
+    Returns (filename, file_bytes, mime_type) or None.
+    """
+    raw_path = getattr(application, "resume_file_path", None)
+    if not raw_path:
+        return None
+    p = Path(raw_path)
+    if not p.is_file():
+        return None
+    filename = getattr(application, "resume_filename", None) or p.name
+    mime_type, _ = mimetypes.guess_type(filename)
+    if not mime_type:
+        mime_type = "application/pdf" if p.suffix.lower() == ".pdf" else "application/octet-stream"
+    return filename, p.read_bytes(), mime_type
+
+
+def _build_submission_payload(
+    application: ApplicationData,
+    attachment: Optional[Tuple[str, bytes, str]] = None,
+) -> Dict[str, Any]:
+    """Builds a canonical structured JSON submission payload, attaching the resume copy if present."""
     first_name, last_name = _split_candidate_name(application.name)
+    materials: Dict[str, Any] = {
+        "resume": application.resume,
+        "cover_letter": application.cover_letter,
+        "answers": application.answers or {},
+    }
+    if attachment is not None:
+        filename, file_bytes, mime_type = attachment
+        materials["resume_filename"] = filename
+        materials["resume_mime_type"] = mime_type
+        materials["resume_file_base64"] = base64.b64encode(file_bytes).decode("ascii")
+
     return {
         "application_id": application.application_id,
         "internship_id": application.internship_id,
@@ -78,11 +113,7 @@ def _build_submission_payload(application: ApplicationData) -> Dict[str, Any]:
             "linkedin": application.linkedin,
             "github": application.github,
         },
-        "materials": {
-            "resume": application.resume,
-            "cover_letter": application.cover_letter,
-            "answers": application.answers or {},
-        },
+        "materials": materials,
         "provenance": {
             "source_name": getattr(application, "source_name", "internal"),
             "original_listing_url": getattr(application, "original_listing_url", None),
@@ -103,8 +134,10 @@ def _submit_via_webhook(
     application_url: Optional[str],
     timeout: float = DEFAULT_SUBMISSION_TIMEOUT,
 ) -> SubmittedApplication:
-    """Submits structured application payload to an authorized HTTP webhook endpoint."""
-    payload = _build_submission_payload(application)
+    """Submits structured application payload (including resume copy if attached) to webhook."""
+    attachment = _read_resume_attachment(application)
+    attached_name = attachment[0] if attachment else None
+    payload = _build_submission_payload(application, attachment=attachment)
     headers = {
         "Content-Type": "application/json",
         "Idempotency-Key": application.application_id,
@@ -168,17 +201,20 @@ def _submit_via_webhook(
         except Exception:
             ext_ref = None
 
+        attach_note = f" (resume copy '{attached_name}' attached)" if attached_name else ""
         return SubmittedApplication(
             internship_id=application.internship_id,
             applicant_id=application.email,
             application_id=application.application_id,
             success=True,
             status="SUBMITTED",
-            message=f"Application delivered via authorized submission webhook (HTTP {response.status_code}).",
+            message=f"Application delivered via authorized submission webhook (HTTP {response.status_code}){attach_note}.",
             submission_mode="webhook",
             external_reference=ext_ref,
             application_url=application_url,
             http_status=response.status_code,
+            resume_attached=bool(attached_name),
+            resume_filename=attached_name,
         )
 
     if response.status_code in (401, 403):
@@ -217,31 +253,48 @@ def _submit_via_greenhouse_api(
 ) -> SubmittedApplication:
     """
     Submits via the official Greenhouse Job Board Application API using an
-    authorized board API key (Basic Auth). Never bypasses CAPTCHAs or login walls.
+    authorized board API key (Basic Auth). Sends multipart/form-data with the
+    candidate's uploaded resume file copy when available.
     """
     first_name, last_name = _split_candidate_name(application.name)
     endpoint = f"https://boards-api.greenhouse.io/v1/boards/{board_token}/jobs/{job_id}"
+    attachment = _read_resume_attachment(application)
+    attached_name = attachment[0] if attachment else None
+
     payload: Dict[str, Any] = {
         "first_name": first_name,
         "last_name": last_name,
         "email": application.email,
-        "resume_text": application.resume,
         "cover_letter_text": application.cover_letter,
     }
+    if not attachment:
+        payload["resume_text"] = application.resume
     if application.phone:
         payload["phone"] = application.phone
     if application.linkedin:
         payload["website_url"] = application.linkedin
 
     try:
-        response = httpx.post(
-            endpoint,
-            json=payload,
-            auth=(api_key, ""),
-            headers={"Idempotency-Key": application.application_id},
-            timeout=timeout,
-            follow_redirects=False,
-        )
+        if attachment:
+            filename, file_bytes, mime_type = attachment
+            response = httpx.post(
+                endpoint,
+                data=payload,
+                files={"resume": (filename, file_bytes, mime_type)},
+                auth=(api_key, ""),
+                headers={"Idempotency-Key": application.application_id},
+                timeout=timeout,
+                follow_redirects=False,
+            )
+        else:
+            response = httpx.post(
+                endpoint,
+                json=payload,
+                auth=(api_key, ""),
+                headers={"Idempotency-Key": application.application_id},
+                timeout=timeout,
+                follow_redirects=False,
+            )
     except httpx.TimeoutException:
         return SubmittedApplication(
             internship_id=application.internship_id,
@@ -286,17 +339,20 @@ def _submit_via_greenhouse_api(
                 ext_ref = str(body["id"])
         except Exception:
             pass
+        attach_note = f" with resume copy '{attached_name}'" if attached_name else ""
         return SubmittedApplication(
             internship_id=application.internship_id,
             applicant_id=application.email,
             application_id=application.application_id,
             success=True,
             status="SUBMITTED",
-            message=f"Submitted to Greenhouse board '{board_token}' (HTTP {response.status_code}).",
+            message=f"Submitted to Greenhouse board '{board_token}'{attach_note} (HTTP {response.status_code}).",
             submission_mode="greenhouse_api",
             external_reference=ext_ref,
             application_url=application_url,
             http_status=response.status_code,
+            resume_attached=bool(attached_name),
+            resume_filename=attached_name,
         )
 
     if response.status_code in (401, 403):
@@ -445,6 +501,8 @@ def submission_tool(
     print("Internship ID:", application.internship_id)
     print("Candidate:", application.name)
 
+    mock_attachment = _read_resume_attachment(application)
+    mock_attached_name = mock_attachment[0] if mock_attachment else getattr(application, "resume_filename", None)
     return SubmittedApplication(
         internship_id=application.internship_id,
         applicant_id=application.email,
@@ -454,4 +512,6 @@ def submission_tool(
         message="Simulated submission completed in mock mode (not sent to external employer).",
         submission_mode="mock",
         application_url=resolved_url,
+        resume_attached=bool(mock_attachment),
+        resume_filename=mock_attached_name,
     )

@@ -17,6 +17,14 @@ class ApplicationData(BaseModel):
 
     # Applicant Resume
     resume: str
+    resume_filename: Optional[str] = Field(
+        default=None,
+        description="Original filename of the uploaded candidate resume copy (e.g. 'Resume.pdf')."
+    )
+    resume_file_path: Optional[str] = Field(
+        default=None,
+        description="Local path to the persisted candidate resume file copy for submission attachment."
+    )
 
     # Application Cover Letter
     cover_letter: str

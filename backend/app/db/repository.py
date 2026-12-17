@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -45,11 +46,26 @@ class ApplicationRepository:
             ("submission_mode", "TEXT DEFAULT 'mock'"),
             ("external_reference", "TEXT"),
             ("submission_message", "TEXT"),
+            ("resume_filename", "TEXT"),
+            ("resume_file_path", "TEXT"),
         ]
 
         for col_name, col_def in columns_to_add:
             if col_name not in existing_columns:
                 conn.execute(f"ALTER TABLE applications ADD COLUMN {col_name} {col_def};")
+
+        # Migrate candidate_profile table if needed
+        pcur = conn.execute("PRAGMA table_info(candidate_profile);")
+        profile_cols = {row["name"] for row in pcur.fetchall()}
+        if profile_cols:
+            for p_col, p_def in [
+                ("resume_filename", "TEXT"),
+                ("resume_file_path", "TEXT"),
+                ("resume_mime_type", "TEXT"),
+                ("raw_text", "TEXT"),
+            ]:
+                if p_col not in profile_cols:
+                    conn.execute(f"ALTER TABLE candidate_profile ADD COLUMN {p_col} {p_def};")
 
     def init_db(self) -> None:
         """Initializes tables, indexes, and applies safe migrations."""
@@ -71,6 +87,8 @@ class ApplicationRepository:
                     linkedin TEXT,
                     github TEXT,
                     resume_text TEXT,
+                    resume_filename TEXT,
+                    resume_file_path TEXT,
                     answers_json TEXT,
                     source_name TEXT DEFAULT 'internal',
                     original_listing_url TEXT,
@@ -150,6 +168,31 @@ class ApplicationRepository:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_internships_work_mode ON internships(work_mode);"
             )
+
+            # Create candidate_profile table so real candidate resume details persist across restarts
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS candidate_profile (
+                    profile_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    email TEXT NOT NULL,
+                    phone TEXT,
+                    linkedin TEXT,
+                    github TEXT,
+                    role TEXT,
+                    experience TEXT,
+                    skills_json TEXT NOT NULL,
+                    projects_json TEXT NOT NULL,
+                    summary TEXT,
+                    resume_filename TEXT,
+                    resume_file_path TEXT,
+                    resume_mime_type TEXT,
+                    raw_text TEXT,
+                    updated_at TEXT NOT NULL
+                );
+                """
+            )
+            self._migrate_schema(conn)
             conn.commit()
 
     @staticmethod
@@ -187,6 +230,8 @@ class ApplicationRepository:
             linkedin=row["linkedin"] if "linkedin" in keys else None,
             github=row["github"] if "github" in keys else None,
             resume=row["resume_text"] if ("resume_text" in keys and row["resume_text"]) else "",
+            resume_filename=row["resume_filename"] if "resume_filename" in keys else None,
+            resume_file_path=row["resume_file_path"] if "resume_file_path" in keys else None,
             cover_letter=row["cover_letter"] or "",
             answers=answers,
             source_name=row["source_name"] if ("source_name" in keys and row["source_name"]) else "internal",
@@ -274,13 +319,15 @@ class ApplicationRepository:
                     linkedin,
                     github,
                     resume_text,
+                    resume_filename,
+                    resume_file_path,
                     answers_json,
                     source_name,
                     original_listing_url,
                     verification_status,
                     verification_reason,
                     trust_evidence_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     application.application_id,
@@ -297,6 +344,8 @@ class ApplicationRepository:
                     application.linkedin,
                     application.github,
                     application.resume,
+                    getattr(application, "resume_filename", None),
+                    getattr(application, "resume_file_path", None),
                     answers_str,
                     final_source_name,
                     final_listing_url,
@@ -733,6 +782,112 @@ class ApplicationRepository:
             cur = conn.execute("SELECT COUNT(*) FROM internships")
             return cur.fetchone()[0]
 
+    def clear_mock_internships(self) -> int:
+        """
+        Removes synthetic benchmark and mock portal listings from the internships table
+        so the dashboard displays only real live ATS discoveries.
+        """
+        with self._get_conn() as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM internships
+                WHERE source_name IN ('mock_portal', 'internal', 'external_scraped')
+                   OR internship_id IN ('VERIF-101', 'SUSP-201', 'REJ-301', 'INT001', 'INT002', 'INT003')
+                """
+            )
+            conn.commit()
+            return cur.rowcount
+
+    def get_candidate_profile(self) -> Optional[dict]:
+        """Retrieves the persisted candidate profile from SQLite if saved."""
+        with self._get_conn() as conn:
+            cur = conn.execute(
+                "SELECT * FROM candidate_profile WHERE profile_id = 'default' LIMIT 1"
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            keys = row.keys()
+            return {
+                "name": row["name"],
+                "email": row["email"],
+                "phone": row["phone"],
+                "linkedin": row["linkedin"],
+                "github": row["github"],
+                "role": row["role"],
+                "experience": row["experience"],
+                "skills": json.loads(row["skills_json"]) if row["skills_json"] else [],
+                "projects": json.loads(row["projects_json"]) if row["projects_json"] else [],
+                "summary": row["summary"],
+                "resume_filename": row["resume_filename"] if "resume_filename" in keys else None,
+                "resume_file_path": row["resume_file_path"] if "resume_file_path" in keys else None,
+                "resume_mime_type": row["resume_mime_type"] if "resume_mime_type" in keys else None,
+                "raw_text": row["raw_text"] if "raw_text" in keys else None,
+                "updated_at": row["updated_at"],
+            }
+
+    def save_candidate_profile(self, profile: dict) -> dict:
+        """Persists the candidate's real resume details and file attachment metadata in SQLite."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        existing = self.get_candidate_profile() or {}
+        skills = profile.get("skills") if profile.get("skills") is not None else existing.get("skills", [])
+        if isinstance(skills, str):
+            skills = [s.strip() for s in skills.split(",") if s.strip()]
+        projects = profile.get("projects") if profile.get("projects") is not None else existing.get("projects", [])
+        if isinstance(projects, str):
+            projects = [p.strip() for p in projects.split(",") if p.strip()]
+
+        resume_filename = (
+            profile["resume_filename"]
+            if "resume_filename" in profile and profile["resume_filename"] is not None
+            else existing.get("resume_filename")
+        )
+        resume_file_path = (
+            profile["resume_file_path"]
+            if "resume_file_path" in profile and profile["resume_file_path"] is not None
+            else existing.get("resume_file_path")
+        )
+        resume_mime_type = (
+            profile["resume_mime_type"]
+            if "resume_mime_type" in profile and profile["resume_mime_type"] is not None
+            else existing.get("resume_mime_type")
+        )
+        raw_text = (
+            profile["raw_text"]
+            if "raw_text" in profile and profile["raw_text"] is not None
+            else existing.get("raw_text")
+        )
+
+        with self._get_conn() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO candidate_profile (
+                    profile_id, name, email, phone, linkedin, github,
+                    role, experience, skills_json, projects_json, summary,
+                    resume_filename, resume_file_path, resume_mime_type, raw_text, updated_at
+                ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(profile.get("name") or existing.get("name") or "").strip(),
+                    self._normalize_email(str(profile.get("email") or existing.get("email") or "")),
+                    profile.get("phone") if profile.get("phone") is not None else existing.get("phone"),
+                    profile.get("linkedin") if profile.get("linkedin") is not None else existing.get("linkedin"),
+                    profile.get("github") if profile.get("github") is not None else existing.get("github"),
+                    profile.get("role") if profile.get("role") is not None else existing.get("role"),
+                    profile.get("experience") if profile.get("experience") is not None else existing.get("experience"),
+                    json.dumps(skills),
+                    json.dumps(projects),
+                    profile.get("summary") if profile.get("summary") is not None else existing.get("summary"),
+                    resume_filename,
+                    resume_file_path,
+                    resume_mime_type,
+                    raw_text,
+                    now_iso,
+                ),
+            )
+            conn.commit()
+        return self.get_candidate_profile() or profile
+
     def get_dashboard_stats(self, candidate_email: Optional[str] = None) -> dict:
         """
         Calculates and returns candidate dashboard summary metrics using actual database values.
@@ -870,6 +1025,8 @@ class ApplicationRepository:
                     "submission_mode": row["submission_mode"] if ("submission_mode" in keys and row["submission_mode"]) else "mock",
                     "external_reference": row["external_reference"] if "external_reference" in keys else None,
                     "submission_message": row["submission_message"] if "submission_message" in keys else None,
+                    "resume_filename": row["resume_filename"] if "resume_filename" in keys else None,
+                    "resume_file_path": row["resume_file_path"] if "resume_file_path" in keys else None,
                     "cover_letter": row["cover_letter"] or "",
                     "answers": answers,
                     "trust_evidence": evidence,
@@ -1045,6 +1202,17 @@ class ApplicationRepository:
         src_name = internship_rec.get("source_name") or getattr(app, "source_name", "internal")
         src_listing_id = internship_rec.get("source_listing_id")
 
+        # Fallback to saved candidate resume file copy if drafted before upload
+        if not getattr(app, "resume_file_path", None):
+            saved_profile = self.get_candidate_profile()
+            if (
+                saved_profile
+                and saved_profile.get("resume_file_path")
+                and self._normalize_email(saved_profile.get("email", "")) == self._normalize_email(app.email)
+            ):
+                app.resume_file_path = saved_profile.get("resume_file_path")
+                app.resume_filename = saved_profile.get("resume_filename")
+
         result = submission_tool(
             app,
             mode=mode,
@@ -1070,6 +1238,8 @@ class ApplicationRepository:
                 "submission_mode": result.submission_mode,
                 "external_reference": result.external_reference,
                 "application_url": result.application_url,
+                "resume_attached": result.resume_attached,
+                "resume_filename": result.resume_filename,
                 "message": result.message,
             }
         else:
@@ -1092,66 +1262,114 @@ class ApplicationRepository:
                 "external_reference": result.external_reference,
                 "application_url": result.application_url,
                 "http_status": result.http_status,
+                "resume_attached": result.resume_attached,
+                "resume_filename": result.resume_filename,
                 "message": result.message,
             }
 
+    def mark_application_submitted_manually(self, application_id: str) -> dict:
+        """
+        Records candidate confirmation that they completed submission directly
+        on the employer's official portal (following MANUAL_ACTION_REQUIRED or APPROVED).
+        Strictly blocks SUSPICIOUS, REJECTED, or unapproved drafts.
+        """
+        clean_id = application_id.strip()
+        app = self.get_application_by_id(clean_id)
+        if not app:
+            raise ValueError(f"Application '{clean_id}' not found.")
+
+        ver_status = (getattr(app, "verification_status", "UNVERIFIED") or "UNVERIFIED").upper()
+        if ver_status in ["SUSPICIOUS", "REJECTED"]:
+            raise ValueError(
+                f"Security policy violation: Cannot mark a {ver_status} opportunity as submitted."
+            )
+
+        if app.status not in ("APPROVED", "MANUAL_ACTION_REQUIRED", "FAILED", "SUBMITTED"):
+            raise ValueError(
+                f"Application must be APPROVED before manual submission confirmation. Current status: '{app.status}'."
+            )
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        self.update_application_status(
+            clean_id,
+            "SUBMITTED",
+            submitted_at=now_iso,
+            submission_mode="manual_portal",
+            submission_message="Confirmed manually submitted by candidate on official employer portal.",
+        )
+        return {
+            "application_id": clean_id,
+            "status": "SUBMITTED",
+            "submitted_at": now_iso,
+            "submission_mode": "manual_portal",
+            "message": "Application confirmed as manually submitted on employer portal.",
+        }
+
     def sync_discovered_internships(
-        self, candidate_resume: Optional[Any] = None
+        self,
+        candidate_resume: Optional[Any] = None,
+        live_only: Optional[bool] = None,
+        include_live_ats: Optional[bool] = None,
+        clear_mock: bool = False,
+        board_tokens: Optional[List[str]] = None,
+        lever_slugs: Optional[List[str]] = None,
+        ashby_boards: Optional[List[str]] = None,
+        page_size: int = 25,
     ) -> List[dict]:
         """
-        Discovers internships from benchmark, mock, and external sources,
-        evaluates trust using TrustVerificationEngine, runs eligibility and
-        resume matching against candidate resume if provided, and persists
-        records to SQLite.
+        Discovers internships from configured ATS sources (Greenhouse, Lever, Ashby)
+        and/or benchmark/mock sources, evaluates trust using TrustVerificationEngine,
+        scores candidate fit, and persists records to SQLite.
+
+        When live_only=True (or INTERNSHIP_AI_LIVE_MODE=true), fetches ONLY real ATS
+        postings and excludes all synthetic/mock benchmark samples.
         """
         try:
             from trust.engine import TrustVerificationEngine
             from sources.mock_source import MockInternshipSource
+            from sources.aggregator import create_default_aggregator
             from data.internships import internships as benchmark_internships
         except ModuleNotFoundError:
             from app.trust.engine import TrustVerificationEngine
             from app.sources.mock_source import MockInternshipSource
+            from app.sources.aggregator import create_default_aggregator
             from app.data.internships import internships as benchmark_internships
 
-        try:
-            from nodes.eligibility import check_eligibility
-        except Exception:
-            try:
-                from app.nodes.eligibility import check_eligibility
-            except Exception:
-                check_eligibility = None
+        env_live = os.getenv("INTERNSHIP_AI_LIVE_MODE", "").strip().lower() in ("1", "true", "yes")
+        use_live_only = live_only if live_only is not None else env_live
+        fetch_live_ats = include_live_ats if include_live_ats is not None else use_live_only
 
-        try:
-            from nodes.jd_matching import match_resume_to_jd
-        except Exception:
-            try:
-                from app.nodes.jd_matching import match_resume_to_jd
-            except Exception:
-                match_resume_to_jd = None
+        if clear_mock or use_live_only:
+            self.clear_mock_internships()
 
         trust_engine = TrustVerificationEngine()
         all_raw: List[Any] = []
 
-        # 1. Internal benchmark listings (INT001, INT002, INT003)
-        all_raw.extend(benchmark_internships)
+        if not use_live_only:
+            # 1. Internal benchmark listings (INT001, INT002, INT003)
+            all_raw.extend(benchmark_internships)
 
-        # 2. Mock portal + configured ATS sources (Lever, Ashby)
-        try:
-            mock_src = MockInternshipSource()
-            all_raw.extend(mock_src.get_internships())
-        except Exception:
-            pass
-
-        try:
-            from sources.lever_source import LeverSource
-            from sources.ashby_source import AshbySource
-        except ModuleNotFoundError:
-            from app.sources.lever_source import LeverSource
-            from app.sources.ashby_source import AshbySource
-
-        for ats_src in (LeverSource(), AshbySource()):
+            # 2. Mock portal listings
             try:
-                all_raw.extend(ats_src.get_internships())
+                mock_src = MockInternshipSource()
+                all_raw.extend(mock_src.get_internships())
+            except Exception:
+                pass
+
+        if fetch_live_ats:
+            try:
+                aggregator = create_default_aggregator(
+                    include_mock=False,
+                    include_greenhouse=True,
+                    include_lever=True,
+                    include_ashby=True,
+                    board_tokens=board_tokens,
+                    lever_slugs=lever_slugs,
+                    ashby_boards=ashby_boards,
+                )
+                all_raw.extend(
+                    aggregator.fetch_all_internships(page=1, page_size_per_source=page_size)
+                )
             except Exception:
                 pass
 
@@ -1306,11 +1524,12 @@ class ApplicationRepository:
             )
             synced_results.append(saved)
 
-        # Upsert dedicated samples (verified, suspicious, rejected)
-        saved_verif = self.upsert_internship(verified_sample)
-        saved_susp = self.upsert_internship(suspicious_sample)
-        saved_rej = self.upsert_internship(rejected_sample)
-        synced_results.extend([saved_verif, saved_susp, saved_rej])
+        # Upsert dedicated samples ONLY when not in live_only mode
+        if not use_live_only:
+            saved_verif = self.upsert_internship(verified_sample)
+            saved_susp = self.upsert_internship(suspicious_sample)
+            saved_rej = self.upsert_internship(rejected_sample)
+            synced_results.extend([saved_verif, saved_susp, saved_rej])
 
         return synced_results
 

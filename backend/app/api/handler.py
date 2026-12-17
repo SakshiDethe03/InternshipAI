@@ -7,14 +7,20 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 from typing import Optional
 
+_APP_ROOT = str(Path(__file__).resolve().parent.parent)
+if _APP_ROOT not in sys.path:
+    sys.path.insert(0, _APP_ROOT)
+
 try:
     from api.auth import DashboardAuthManager, SESSION_COOKIE_NAME
     from db.repository import get_application_repository
     from schemas.resume import Resume
+    from tools.resume_parser import decode_base64_file_payload, save_and_parse_resume
 except ModuleNotFoundError:
     from app.api.auth import DashboardAuthManager, SESSION_COOKIE_NAME
     from app.db.repository import get_application_repository
     from app.schemas.resume import Resume
+    from app.tools.resume_parser import decode_base64_file_payload, save_and_parse_resume
 
 
 def _get_graph_module():
@@ -46,6 +52,43 @@ def get_default_candidate_resume() -> Resume:
     )
 
 
+def _get_effective_candidate_resume(repo) -> Resume:
+    """Returns candidate profile saved in SQLite if present, otherwise default profile."""
+    saved = repo.get_candidate_profile()
+    if saved:
+        try:
+            return Resume(
+                name=saved["name"],
+                email=saved["email"],
+                phone=saved.get("phone"),
+                linkedin=saved.get("linkedin"),
+                github=saved.get("github"),
+                role=saved.get("role") or "AI Engineer",
+                experience=saved.get("experience") or "Fresher",
+                skills=saved.get("skills") or [],
+                projects=saved.get("projects") or [],
+                summary=saved.get("summary") or "",
+                resume_filename=saved.get("resume_filename"),
+                resume_file_path=saved.get("resume_file_path"),
+                raw_text=saved.get("raw_text"),
+            )
+        except Exception:
+            pass
+    return get_default_candidate_resume()
+
+
+def _parse_token_list(raw_val) -> Optional[list[str]]:
+    if raw_val is None:
+        return None
+    if isinstance(raw_val, list):
+        cleaned = [str(x).strip() for x in raw_val if str(x).strip()]
+        return cleaned or None
+    if isinstance(raw_val, str):
+        cleaned = [x.strip() for x in raw_val.split(",") if x.strip()]
+        return cleaned or None
+    return None
+
+
 class DashboardRequestHandler(BaseHTTPRequestHandler):
     """
     HTTP Request Handler serving candidate dashboard REST API and static UI assets.
@@ -75,7 +118,15 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         auth_mgr = self._get_auth_manager()
         if auth_mgr.auth_required:
             origin = self.headers.get("Origin")
-            if origin and origin.startswith(("http://127.0.0.1", "http://localhost")):
+            extra_origins = {
+                o.strip().rstrip("/")
+                for o in os.getenv("INTERNSHIP_AI_CORS_ORIGINS", "").split(",")
+                if o.strip()
+            }
+            if origin and (
+                origin.startswith(("http://127.0.0.1", "http://localhost"))
+                or origin.rstrip("/") in extra_origins
+            ):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Credentials", "true")
         else:
@@ -206,8 +257,28 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             return
 
         elif path == "/api/candidate/profile":
-            resume = get_default_candidate_resume()
+            repo = self._get_repo()
+            resume = _get_effective_candidate_resume(repo)
             self._send_json_response(200, resume.model_dump())
+            return
+
+        elif path == "/api/candidate/resume/download":
+            repo = self._get_repo()
+            saved = repo.get_candidate_profile() or {}
+            file_path = saved.get("resume_file_path")
+            if not file_path or not Path(file_path).is_file():
+                self._send_error_json(404, "No uploaded resume copy found.")
+                return
+            filename = saved.get("resume_filename") or Path(file_path).name
+            mime = saved.get("resume_mime_type") or "application/octet-stream"
+            data = Path(file_path).read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(data)
             return
 
         elif path == "/api/workflow/runs":
@@ -337,13 +408,97 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
         repo = self._get_repo()
 
-        # 1. Sync Internships Trigger
-        if path == "/api/internships/sync":
-            resume = get_default_candidate_resume()
+        # 0. Candidate Profile Persistence
+        if path == "/api/candidate/profile":
+            base = _get_effective_candidate_resume(repo).model_dump()
+            for key in ("name", "email", "phone", "linkedin", "github", "role", "experience", "summary"):
+                if key in body_data and body_data[key] is not None:
+                    base[key] = body_data[key]
+            for list_key in ("skills", "projects"):
+                if list_key in body_data and body_data[list_key] is not None:
+                    raw = body_data[list_key]
+                    if isinstance(raw, str):
+                        base[list_key] = [x.strip() for x in raw.split(",") if x.strip()]
+                    elif isinstance(raw, list):
+                        base[list_key] = [str(x).strip() for x in raw if str(x).strip()]
             try:
-                synced = repo.sync_discovered_internships(candidate_resume=resume)
+                validated = Resume(**base)
+                saved = repo.save_candidate_profile(validated.model_dump())
+                self._send_json_response(200, saved)
+            except Exception as exc:
+                self._send_error_json(400, "Invalid candidate profile.", detail=str(exc))
+            return
+
+        # 0.5 Candidate Resume File Copy Upload & Parsing
+        if path == "/api/candidate/resume":
+            filename = str(body_data.get("filename") or "").strip()
+            content_base64 = body_data.get("content_base64")
+            auto_fill = bool(body_data.get("auto_fill", True))
+            if not filename or not content_base64:
+                self._send_error_json(400, "Both 'filename' and 'content_base64' are required.")
+                return
+
+            try:
+                file_bytes = decode_base64_file_payload(str(content_base64))
+                parsed_res = save_and_parse_resume(
+                    filename=filename,
+                    file_bytes=file_bytes,
+                    db_path=getattr(self.server, "db_path", None),
+                )
+            except ValueError as ve:
+                self._send_error_json(400, str(ve))
+                return
+            except Exception as exc:
+                self._send_error_json(500, "Failed to parse resume file.", detail=str(exc))
+                return
+
+            profile_update = _get_effective_candidate_resume(repo).model_dump()
+            profile_update["resume_filename"] = parsed_res["resume_filename"]
+            profile_update["resume_file_path"] = parsed_res["resume_file_path"]
+            profile_update["resume_mime_type"] = parsed_res["resume_mime_type"]
+            profile_update["raw_text"] = parsed_res["raw_text"]
+
+            if auto_fill and isinstance(parsed_res.get("extracted"), dict):
+                ext = parsed_res["extracted"]
+                for k in ("name", "email", "phone", "linkedin", "github"):
+                    if ext.get(k):
+                        profile_update[k] = ext[k]
+                if ext.get("skills"):
+                    profile_update["skills"] = ext["skills"]
+
+            saved_profile = repo.save_candidate_profile(profile_update)
+            self._send_json_response(200, {
+                "success": True,
+                "resume_filename": parsed_res["resume_filename"],
+                "resume_size_bytes": parsed_res["resume_size_bytes"],
+                "extracted": parsed_res["extracted"],
+                "profile": saved_profile,
+                "message": f"Uploaded and parsed '{parsed_res['resume_filename']}' ({parsed_res['resume_size_bytes'] // 1024 or 1} KB).",
+            })
+            return
+
+        # 1. Sync Internships Trigger (Demo/Default or Live Real ATS Mode)
+        if path == "/api/internships/sync":
+            resume = _get_effective_candidate_resume(repo)
+            mode = str(body_data.get("mode") or "").strip().lower()
+            live_only = True if mode == "live" else None
+            clear_mock = bool(body_data.get("clear_mock", mode == "live"))
+            board_tokens = _parse_token_list(body_data.get("board_tokens"))
+            lever_slugs = _parse_token_list(body_data.get("lever_slugs"))
+            ashby_boards = _parse_token_list(body_data.get("ashby_boards"))
+
+            try:
+                synced = repo.sync_discovered_internships(
+                    candidate_resume=resume,
+                    live_only=live_only,
+                    clear_mock=clear_mock,
+                    board_tokens=board_tokens,
+                    lever_slugs=lever_slugs,
+                    ashby_boards=ashby_boards,
+                )
                 self._send_json_response(200, {
                     "success": True,
+                    "mode": "live" if (live_only or os.getenv("INTERNSHIP_AI_LIVE_MODE", "").lower() == "true") else "standard",
                     "count": len(synced),
                     "message": f"Successfully synchronized {len(synced)} opportunities.",
                 })
@@ -353,7 +508,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
         # 1.5 Trigger Live LangGraph Workflow Run
         if path == "/api/workflow/run":
-            base_resume = get_default_candidate_resume().model_dump()
+            base_resume = _get_effective_candidate_resume(repo).model_dump()
             override = body_data.get("resume") or body_data.get("candidate") or {}
             if isinstance(override, dict):
                 for key in ("name", "email", "phone", "linkedin", "github", "role", "experience", "summary"):
@@ -453,6 +608,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                         self._send_error_json(400, str(ve))
                     except Exception as e:
                         self._send_error_json(500, "Submission failed.", detail=str(e))
+                    return
+
+                elif action == "mark-submitted":
+                    try:
+                        res = repo.mark_application_submitted_manually(app_id)
+                        self._send_json_response(200, res)
+                    except ValueError as ve:
+                        self._send_error_json(400, str(ve))
+                    except Exception as e:
+                        self._send_error_json(500, "Failed to update submission status.", detail=str(e))
                     return
 
         self._send_error_json(404, f"POST endpoint '{path}' not found.")

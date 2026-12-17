@@ -25,11 +25,17 @@
             <span class="candidate-role" id="candidateRole">AI Engineer Candidate</span>
           </div>
         </div>
+        <button id="openResumeBtn" class="btn btn-secondary" title="Upload your PDF or DOCX resume copy">
+          <span class="icon">📄</span> Upload Resume
+        </button>
         <button id="runWorkflowBtn" class="btn btn-success" title="Run full LangGraph agent workflow with LLM tailoring">
           <span class="icon">▶</span> Run AI Agent
         </button>
-        <button id="syncBtn" class="btn btn-primary" title="Discover opportunities from sources & evaluate trust">
-          <span class="icon">🔄</span> Sync Opportunities
+        <button id="syncLiveBtn" class="btn btn-primary" title="Fetch real live internships from Greenhouse, Lever & Ashby">
+          <span class="icon">🌐</span> Sync Real Jobs
+        </button>
+        <button id="syncBtn" class="btn btn-secondary" title="Sync benchmark & local sample opportunities">
+          <span class="icon">🔄</span> Demo Sync
         </button>
         <button id="logoutBtn" class="btn btn-secondary hidden" title="Sign out of dashboard session">
           Sign Out
@@ -347,10 +353,16 @@
             <span class="text-sm">Status: <strong id="draftStatus">DRAFT</strong></span>
           </div>
           <div class="trust-reason-text" id="draftTrustReason">Reviewing authenticity.</div>
+          <div id="draftResumeAttachment" class="resume-attach-pill hidden"></div>
         </div>
 
+        <div class="submission-receipt hidden" id="draftSubmissionReceipt"></div>
+
         <div class="content-section">
-          <h4>Tailored Cover Letter</h4>
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.4rem;">
+            <h4 style="margin-bottom: 0;">Tailored Cover Letter</h4>
+            <button type="button" class="btn btn-secondary btn-sm" id="copyCoverLetterBtn">📋 Copy Cover Letter</button>
+          </div>
           <div class="cover-letter-box" id="draftCoverLetter"></div>
         </div>
 
@@ -381,8 +393,6 @@
             Live mode uses configured ATS/webhook credentials and safely directs you to the official link if CAPTCHA or manual login is required.
           </p>
         </div>
-
-        <div class="submission-receipt hidden" id="draftSubmissionReceipt"></div>
       </div>
 
       <div class="modal-footer">
@@ -407,6 +417,25 @@
       </div>
 
       <div class="modal-body">
+        <!-- Resume Copy Upload Card -->
+        <div class="resume-upload-box">
+          <div class="resume-upload-header">
+            <div>
+              <h4>Candidate Resume Copy (PDF, DOCX, TXT)</h4>
+              <p class="text-muted" style="font-size: 0.75rem;">
+                Attaches your real resume file to live applications and auto-fills skills & contact info.
+              </p>
+            </div>
+            <label class="btn btn-primary btn-sm upload-file-label" for="wfResumeFileInput">
+              📄 Choose File & Upload
+            </label>
+            <input type="file" id="wfResumeFileInput" accept=".pdf,.docx,.txt,.md" class="hidden">
+          </div>
+          <div id="wfResumeStatus" class="resume-status-bar">
+            No resume copy attached yet (text-only profile active).
+          </div>
+        </div>
+
         <div class="form-grid">
           <div class="form-group">
             <label for="wfCandidateName">Candidate Name</label>
@@ -454,9 +483,14 @@
 
       <div class="modal-footer">
         <button class="btn btn-secondary" id="cancelWorkflowModalBtn">Cancel</button>
-        <button class="btn btn-success" id="startWorkflowSubmitBtn">
-          ▶ Start Live Workflow Run
-        </button>
+        <div class="action-buttons-group">
+          <button class="btn btn-secondary" id="saveProfileBtn" title="Save candidate profile in SQLite">
+            💾 Save Profile
+          </button>
+          <button class="btn btn-success" id="startWorkflowSubmitBtn">
+            ▶ Start Live Workflow Run
+          </button>
+        </div>
       </div>
     </div>
   </div>

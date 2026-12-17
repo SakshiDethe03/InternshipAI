@@ -442,3 +442,122 @@ def test_api_workflow_run_invalid_internship_returns_400(temp_repo):
     )
     assert code404 == 404
     assert "error" in err404
+
+
+def test_api_candidate_profile_save_and_persistence(temp_repo):
+    code_post, saved = invoke_handler(
+        "POST",
+        "/api/candidate/profile",
+        body={
+            "name": "Aarav Sharma",
+            "email": "aarav@example.com",
+            "role": "ML Systems Engineer",
+            "skills": "Python, PyTorch, LangGraph, FastAPI",
+            "summary": "Building real agentic workflows.",
+        },
+        db_path=temp_repo.db_path,
+    )
+    assert code_post == 200
+    assert saved["name"] == "Aarav Sharma"
+    assert "PyTorch" in saved["skills"]
+
+    code_get, loaded = invoke_handler("GET", "/api/candidate/profile", db_path=temp_repo.db_path)
+    assert code_get == 200
+    assert loaded["name"] == "Aarav Sharma"
+    assert loaded["email"] == "aarav@example.com"
+
+
+def test_live_only_sync_excludes_mock_and_clears_previous_mock_rows(temp_repo):
+    # Seed a mock benchmark item first
+    mock_item = Internship(
+        internship_id="INT001",
+        source_name="internal",
+        internship_title="Benchmark AI Intern",
+        company_name="TechNova AI",
+        description="Benchmark sample.",
+        posted_at="2026-12-17T00:00:00Z",
+    )
+    temp_repo.upsert_internship(mock_item)
+    assert temp_repo.count_internships() == 1
+
+    real_listing = Internship(
+        internship_id="greenhouse_cloudflare_9991",
+        source_name="greenhouse",
+        source_listing_id="9991",
+        internship_title="Software Engineer Intern (2027)",
+        company_name="Cloudflare",
+        description="Python and Go distributed edge systems.",
+        required_skills=["Python", "Go"],
+        posted_at="2026-12-17T00:00:00Z",
+        original_listing_url="https://boards.greenhouse.io/cloudflare/jobs/9991",
+        application_url="https://boards.greenhouse.io/cloudflare/jobs/9991",
+    )
+
+    mock_agg = MagicMock()
+    mock_agg.fetch_all_internships.return_value = [real_listing]
+
+    with patch("sources.aggregator.create_default_aggregator", return_value=mock_agg):
+        code, sync_res = invoke_handler(
+            "POST",
+            "/api/internships/sync",
+            body={"mode": "live", "clear_mock": True},
+            db_path=temp_repo.db_path,
+        )
+
+    assert code == 200
+    assert sync_res["mode"] == "live"
+    assert sync_res["count"] == 1
+
+    all_items = temp_repo.get_all_internships()
+    assert len(all_items) == 1
+    assert all_items[0]["internship_id"] == "greenhouse_cloudflare_9991"
+    assert all_items[0]["verification_status"] == "VERIFIED"
+
+
+@patch("nodes.application_writer.llm")
+def test_application_writer_cleans_markdown_fences(mock_writer_llm):
+    from nodes.application_writer import write_application
+    from schemas.resume import Resume
+    from schemas.JD_matching import JDMatchingResult
+
+    resp = MagicMock()
+    resp.content = """```json
+{
+  "resume": "Formatted resume",
+  "cover_letter": "Clean letter",
+  "answers": {"q1": "a1"}
+}
+```"""
+    mock_writer_llm.invoke.return_value = resp
+
+    app = write_application(
+        resume=Resume(
+            name="Sakshi",
+            email="sakshi@example.com",
+            phone="123",
+            linkedin="l",
+            github="g",
+            role="AI",
+            experience="Fresher",
+            skills=["Python"],
+            projects=["P1"],
+            summary="S",
+        ),
+        internship=Internship(
+            internship_id="gh_1",
+            internship_title="AI Intern",
+            company_name="Cloudflare",
+            description="Python",
+            posted_at="2026-12-17T00:00:00Z",
+        ),
+        jd_match=JDMatchingResult(
+            match_score=100.0,
+            matched_skills=["Python"],
+            missing_skills=[],
+            strengths=["Python"],
+            summary="Fit",
+        ),
+    )
+    assert app.resume == "Formatted resume"
+    assert app.cover_letter == "Clean letter"
+    assert app.answers == {"q1": "a1"}

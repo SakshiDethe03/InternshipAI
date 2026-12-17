@@ -164,11 +164,20 @@ class CompanyRegistry:
             CompanyRegistryEntry(
                 company_name="Scale AI",
                 canonical_slug="scaleai",
-                aliases=["Scale", "Scale AI Inc"],
+                aliases=["Scale", "Scale AI Inc", "Scaleai"],
                 official_domains=["scale.com", "scaleai.com"],
                 careers_domains=["scale.com/careers"],
                 authorized_ats={"greenhouse": ["scaleai"]},
                 notes="Verified Greenhouse board token 'scaleai'.",
+            ),
+            CompanyRegistryEntry(
+                company_name="Databricks",
+                canonical_slug="databricks",
+                aliases=["Databricks, Inc.", "Databricks Inc"],
+                official_domains=["databricks.com"],
+                careers_domains=["databricks.com/company/careers"],
+                authorized_ats={"greenhouse": ["databricks"]},
+                notes="Verified Greenhouse board token 'databricks'.",
             ),
             CompanyRegistryEntry(
                 company_name="Stripe",

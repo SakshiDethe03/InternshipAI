@@ -34,3 +34,6 @@ Thumbs.db
 *.db
 *.db-shm
 *.db-wal
+
+# Candidate uploaded resumes
+backend/app/data/resumes/

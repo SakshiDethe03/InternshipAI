@@ -13,3 +13,5 @@ class SubmittedApplication(BaseModel):
     external_reference: Optional[str] = None
     application_url: Optional[str] = None
     http_status: Optional[int] = None
+    resume_attached: bool = False
+    resume_filename: Optional[str] = None

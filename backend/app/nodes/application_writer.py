@@ -48,11 +48,28 @@ def write_application(
     # Ask the LLM to generate the tailored application content.
     response = llm.invoke(prompt)
 
-    # Extract the text returned by the LLM.
-    result = response.content.strip()
+    # Extract and clean the JSON text returned by the LLM (strip markdown code fences if present)
+    result = (response.content or "").strip()
+    if result.startswith("```json"):
+        result = result[7:]
+    elif result.startswith("```"):
+        result = result[3:]
+    if result.endswith("```"):
+        result = result[:-3]
+    result = result.strip()
 
-    # Convert the JSON string into a Python dictionary.
     data = json.loads(result)
+
+    raw_resume = data.get("resume", "")
+    resume_text = raw_resume if isinstance(raw_resume, str) else json.dumps(raw_resume, indent=2)
+    raw_cover = data.get("cover_letter", "")
+    cover_letter_text = raw_cover if isinstance(raw_cover, str) else json.dumps(raw_cover, indent=2)
+    raw_answers = data.get("answers") or {}
+    clean_answers = (
+        {str(k): (v if isinstance(v, str) else json.dumps(v)) for k, v in raw_answers.items()}
+        if isinstance(raw_answers, dict)
+        else {}
+    )
 
     # Keep factual candidate and internship information directly
     # from validated objects instead of asking the LLM to generate it.
@@ -65,9 +82,11 @@ def write_application(
         phone=resume.phone,
         linkedin=resume.linkedin,
         github=resume.github,
-        resume=data["resume"],
-        cover_letter=data["cover_letter"],
-        answers=data["answers"],
+        resume=resume_text,
+        resume_filename=getattr(resume, "resume_filename", None),
+        resume_file_path=getattr(resume, "resume_file_path", None),
+        cover_letter=cover_letter_text,
+        answers=clean_answers,
     )
 
     return application

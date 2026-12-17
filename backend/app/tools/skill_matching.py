@@ -8,6 +8,14 @@ SKILL_ALIASES = {
     "artificial intelligence": "artificial intelligence",
     "python": "py",
     "py": "python",
+    "llms": "llm",
+    "llm": "llm",
+    "dl": "deep learning",
+    "deep learning": "deep learning",
+    "js": "javascript",
+    "javascript": "javascript",
+    "ts": "typescript",
+    "typescript": "typescript",
 }
 
 

@@ -225,8 +225,8 @@ class GreenhouseSource(BaseInternshipSource):
         if env_val:
             return [t.strip().lower() for t in env_val.split(",") if t.strip()]
 
-        # Default popular boards for demonstration when none configured
-        return ["cloudflare", "github"]
+        # Default verified active boards for live discovery when none configured
+        return ["cloudflare", "stripe", "affirm", "scaleai", "databricks"]
 
     def _get_client(self) -> httpx.Client:
         """Returns injected HTTP client or creates a standard one."""

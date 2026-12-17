@@ -1,12 +1,13 @@
+pydantic
 pydantic-core
 typing-extensions
 langchain
+langchain-core
 langgraph
 python-dotenv
 langchain-google-genai
 langchain-openrouter
-uuid
+httpx
 pypdf
 python-docx
 pytest
-pydantic

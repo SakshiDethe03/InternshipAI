@@ -1,0 +1,20 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "https://YOUR-RENDER-SERVICE.onrender.com/api/$1"
+    },
+    {
+      "source": "/",
+      "destination": "/backend/app/static/index.html"
+    },
+    {
+      "source": "/style.css",
+      "destination": "/backend/app/static/style.css"
+    },
+    {
+      "source": "/app.js",
+      "destination": "/backend/app/static/app.js"
+    }
+  ]
+}

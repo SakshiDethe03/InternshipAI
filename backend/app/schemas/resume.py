@@ -13,3 +13,6 @@ class Resume(BaseModel):
     skills: List[str] = Field(default_factory=list)
     projects: List[str] = Field(default_factory=list)
     summary: Optional[str] = None
+    resume_filename: Optional[str] = None
+    resume_file_path: Optional[str] = None
+    raw_text: Optional[str] = None

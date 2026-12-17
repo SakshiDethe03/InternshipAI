@@ -34,7 +34,13 @@ const elements = {
   eligibilityFilter: document.getElementById("eligibilityFilter"),
   resetFiltersBtn: document.getElementById("resetFiltersBtn"),
   syncBtn: document.getElementById("syncBtn"),
+  syncLiveBtn: document.getElementById("syncLiveBtn"),
   runWorkflowBtn: document.getElementById("runWorkflowBtn"),
+  openResumeBtn: document.getElementById("openResumeBtn"),
+  saveProfileBtn: document.getElementById("saveProfileBtn"),
+  wfResumeFileInput: document.getElementById("wfResumeFileInput"),
+  wfResumeStatus: document.getElementById("wfResumeStatus"),
+  draftResumeAttachment: document.getElementById("draftResumeAttachment"),
   refreshAppsBtn: document.getElementById("refreshAppsBtn"),
 
   // Workflow Banner & Modal
@@ -202,14 +208,21 @@ async function fetchApplications() {
   }
 }
 
-async function syncOpportunities() {
-  if (elements.syncBtn.disabled) return;
-  const originalHtml = elements.syncBtn.innerHTML;
-  elements.syncBtn.disabled = true;
-  elements.syncBtn.innerHTML = `<span class="icon">⏳</span> Syncing...`;
+async function syncOpportunities(liveMode = false) {
+  const activeBtn = liveMode && elements.syncLiveBtn ? elements.syncLiveBtn : elements.syncBtn;
+  if (!activeBtn || activeBtn.disabled) return;
+  const originalHtml = activeBtn.innerHTML;
+  activeBtn.disabled = true;
+  activeBtn.innerHTML = `<span class="icon">⏳</span> ${liveMode ? "Fetching Live ATS..." : "Syncing..."}`;
 
   try {
-    const res = await fetch("/api/internships/sync", { method: "POST" });
+    const payload = liveMode ? { mode: "live", clear_mock: true } : {};
+    const res = await fetch("/api/internships/sync", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Sync failed");
 
@@ -218,8 +231,37 @@ async function syncOpportunities() {
   } catch (err) {
     showToast(err.message || "Failed to synchronize opportunities", true);
   } finally {
-    elements.syncBtn.disabled = false;
-    elements.syncBtn.innerHTML = originalHtml;
+    activeBtn.disabled = false;
+    activeBtn.innerHTML = originalHtml;
+  }
+}
+
+async function saveCandidateProfile() {
+  try {
+    const payload = {
+      name: elements.wfCandidateName.value.trim(),
+      email: elements.wfCandidateEmail.value.trim(),
+      role: elements.wfCandidateRole.value.trim(),
+      experience: elements.wfCandidateExperience.value.trim(),
+      skills: elements.wfCandidateSkills.value,
+      summary: elements.wfCandidateSummary.value.trim(),
+    };
+    const res = await fetch("/api/candidate/profile", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to save profile.");
+
+    const nameEl = document.getElementById("candidateName");
+    const roleEl = document.getElementById("candidateRole");
+    if (nameEl && data.name) nameEl.textContent = data.name;
+    if (roleEl && data.role) roleEl.textContent = `${data.role} Candidate`;
+    showToast("Candidate profile saved to SQLite!");
+  } catch (err) {
+    showToast(err.message, true);
   }
 }
 
@@ -528,7 +570,12 @@ async function openDraftModal(applicationId) {
     state.selectedApplication = app;
 
     elements.draftAppId.textContent = app.application_id;
-    elements.draftRoleTitle.textContent = `${app.internship_title} at ${app.company_name}`;
+    const rawTitle = app.internship_title || "Application Draft";
+    const companySuffix = app.company_name ? ` at ${app.company_name}` : "";
+    elements.draftRoleTitle.textContent =
+      companySuffix && !rawTitle.toLowerCase().endsWith(companySuffix.toLowerCase())
+        ? `${rawTitle}${companySuffix}`
+        : rawTitle;
     elements.draftCandidateInfo.textContent = `Candidate: ${app.candidate_name} (${app.candidate_email})`;
 
     const vStatus = (app.verification_status || "UNVERIFIED").toUpperCase();
@@ -536,6 +583,19 @@ async function openDraftModal(applicationId) {
     elements.draftTrustStatus.className = `trust-status-badge badge-${vStatus.toLowerCase()}`;
     elements.draftStatus.textContent = app.application_status;
     elements.draftTrustReason.textContent = app.verification_reason || "Trust verification check complete.";
+
+    if (elements.draftResumeAttachment) {
+      if (app.resume_filename) {
+        elements.draftResumeAttachment.classList.remove("hidden");
+        elements.draftResumeAttachment.innerHTML = `
+          📎 Attached Resume Copy: <strong>${escapeHtml(app.resume_filename)}</strong>
+          <a href="/api/candidate/resume/download" target="_blank" style="color: inherit; text-decoration: underline;">Download</a>
+        `;
+      } else {
+        elements.draftResumeAttachment.classList.add("hidden");
+        elements.draftResumeAttachment.innerHTML = "";
+      }
+    }
 
     elements.draftCoverLetter.textContent = app.cover_letter || "No cover letter generated.";
 
@@ -611,7 +671,18 @@ async function openDraftModal(applicationId) {
       `;
     } else if (appStatus === "APPROVED" || appStatus === "FAILED" || appStatus === "MANUAL_ACTION_REQUIRED") {
       const btnLabel = appStatus === "APPROVED" ? "🚀 Submit Application Now" : "🔄 Retry Submission";
+      const targetApplyUrl = app.application_url || app.original_listing_url;
+      const openPortalBtn =
+        appStatus === "MANUAL_ACTION_REQUIRED" && targetApplyUrl
+          ? `<a href="${escapeHtml(targetApplyUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-success">🔗 Open Official Apply Page</a>`
+          : "";
+      const markDoneBtn =
+        appStatus === "MANUAL_ACTION_REQUIRED"
+          ? `<button class="btn btn-secondary" onclick="markSubmittedManually('${app.application_id}')">✓ Mark Submitted Manually</button>`
+          : "";
       buttonsHtml = `
+        ${openPortalBtn}
+        ${markDoneBtn}
         <button class="btn btn-primary" onclick="submitApplication('${app.application_id}')">
           ${btnLabel}
         </button>
@@ -664,6 +735,25 @@ async function approveApplication(appId) {
   }
 }
 
+async function markSubmittedManually(appId) {
+  try {
+    const res = await fetch(`/api/applications/${appId}/mark-submitted`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not mark as submitted.");
+
+    showToast("Marked as submitted on official portal!");
+    await Promise.all([fetchStats(), fetchApplications()]);
+    openDraftModal(appId);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
 async function rejectApplication(appId) {
   try {
     const res = await fetch(`/api/applications/${appId}/reject`, { method: "POST" });
@@ -710,6 +800,25 @@ async function submitApplication(appId) {
   }
 }
 
+async function markSubmittedManually(appId) {
+  try {
+    const res = await fetch(`/api/applications/${appId}/mark-submitted`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not mark as submitted.");
+
+    showToast("Marked as submitted on official portal!");
+    await Promise.all([fetchStats(), fetchApplications()]);
+    openDraftModal(appId);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
 // ============================================================================
 // Live LangGraph Workflow Execution & Polling
 // ============================================================================
@@ -746,6 +855,7 @@ async function openWorkflowModalForInternship(internshipId = "") {
         elements.wfCandidateSkills.value = profile.skills.join(", ");
       }
       if (profile.summary && elements.wfCandidateSummary) elements.wfCandidateSummary.value = profile.summary;
+      renderResumeAttachmentStatus(profile.resume_filename);
     }
   } catch (err) {
     console.warn("Could not fetch default candidate profile:", err);
@@ -753,6 +863,69 @@ async function openWorkflowModalForInternship(internshipId = "") {
 
   if (elements.workflowRunModal) {
     elements.workflowRunModal.classList.remove("hidden");
+  }
+}
+
+function renderResumeAttachmentStatus(filename) {
+  if (!elements.wfResumeStatus) return;
+  if (filename) {
+    elements.wfResumeStatus.classList.add("attached");
+    elements.wfResumeStatus.innerHTML = `
+      <span>✅ Resume copy attached: <strong>${escapeHtml(filename)}</strong></span>
+      <a href="/api/candidate/resume/download" target="_blank" class="btn btn-secondary btn-sm">Download Copy</a>
+    `;
+  } else {
+    elements.wfResumeStatus.classList.remove("attached");
+    elements.wfResumeStatus.textContent = "No resume copy attached yet (text-only profile active).";
+  }
+}
+
+async function handleResumeFileUpload(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+
+  if (elements.wfResumeStatus) {
+    elements.wfResumeStatus.textContent = `⏳ Uploading & parsing '${file.name}'...`;
+  }
+
+  try {
+    const base64Data = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Could not read selected file."));
+      reader.readAsDataURL(file);
+    });
+
+    const res = await fetch("/api/candidate/resume", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: file.name,
+        content_base64: base64Data,
+        auto_fill: true,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Resume upload failed.");
+
+    const p = data.profile || {};
+    if (p.name && elements.wfCandidateName) elements.wfCandidateName.value = p.name;
+    if (p.email && elements.wfCandidateEmail) elements.wfCandidateEmail.value = p.email;
+    if (Array.isArray(p.skills) && elements.wfCandidateSkills) {
+      elements.wfCandidateSkills.value = p.skills.join(", ");
+    }
+
+    const nameEl = document.getElementById("candidateName");
+    if (nameEl && p.name) nameEl.textContent = p.name;
+
+    renderResumeAttachmentStatus(data.resume_filename);
+    showToast(data.message || `Uploaded '${data.resume_filename}'!`);
+  } catch (err) {
+    renderResumeAttachmentStatus(null);
+    showToast(err.message, true);
+  } finally {
+    event.target.value = "";
   }
 }
 
@@ -946,9 +1119,21 @@ function setupEventListeners() {
   });
 
   // Sync & Live Workflow triggers
-  elements.syncBtn.addEventListener("click", syncOpportunities);
+  if (elements.syncLiveBtn) {
+    elements.syncLiveBtn.addEventListener("click", () => syncOpportunities(true));
+  }
+  elements.syncBtn.addEventListener("click", () => syncOpportunities(false));
+  if (elements.saveProfileBtn) {
+    elements.saveProfileBtn.addEventListener("click", saveCandidateProfile);
+  }
   if (elements.runWorkflowBtn) {
     elements.runWorkflowBtn.addEventListener("click", () => openWorkflowModalForInternship(""));
+  }
+  if (elements.openResumeBtn) {
+    elements.openResumeBtn.addEventListener("click", () => openWorkflowModalForInternship(""));
+  }
+  if (elements.wfResumeFileInput) {
+    elements.wfResumeFileInput.addEventListener("change", handleResumeFileUpload);
   }
   if (elements.closeWorkflowModalBtn) {
     elements.closeWorkflowModalBtn.addEventListener("click", closeWorkflowModal);
@@ -979,6 +1164,19 @@ function setupEventListeners() {
   elements.modalCloseActionBtn.addEventListener("click", closeDetailsModal);
   elements.closeDraftModalBtn.addEventListener("click", closeDraftModal);
   elements.closeDraftFooterBtn.addEventListener("click", closeDraftModal);
+  const copyBtn = document.getElementById("copyCoverLetterBtn");
+  if (copyBtn) {
+    copyBtn.addEventListener("click", async () => {
+      const text = elements.draftCoverLetter ? elements.draftCoverLetter.textContent : "";
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("Cover letter copied to clipboard!");
+      } catch {
+        showToast("Select and copy the cover letter text manually.", true);
+      }
+    });
+  }
 
   // Close modals on clicking overlay backdrop
   elements.detailsModal.addEventListener("click", (e) => {
@@ -992,6 +1190,20 @@ function setupEventListeners() {
 // ============================================================================
 // Authentication Check & Session Handling
 // ============================================================================
+
+async function fetchCandidateProfileHeader() {
+  try {
+    const res = await fetch("/api/candidate/profile", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const p = await res.json();
+    const nameEl = document.getElementById("candidateName");
+    const roleEl = document.getElementById("candidateRole");
+    if (nameEl && p.name) nameEl.textContent = p.name;
+    if (roleEl && p.role) roleEl.textContent = `${p.role} Candidate`;
+  } catch (err) {
+    console.warn("Could not load candidate header:", err);
+  }
+}
 
 async function checkAuthAndLoad() {
   try {
@@ -1010,6 +1222,7 @@ async function checkAuthAndLoad() {
   } catch (err) {
     console.warn("Auth status check skipped:", err);
   }
+  fetchCandidateProfileHeader();
   fetchStats();
   fetchInternships();
   fetchApplications();
