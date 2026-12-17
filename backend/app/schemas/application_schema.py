@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import Optional, Dict, Any
 
 
 class ApplicationData(BaseModel):
@@ -22,4 +22,26 @@ class ApplicationData(BaseModel):
     cover_letter: str
 
     # Application answers
-    answers: dict[str, str]
+    answers: Dict[str, str]
+
+    # Source & Verification Metadata (Milestone: Modular Internship Source)
+    source_name: Optional[str] = Field(
+        default="internal",
+        description="Name of the source platform where the internship originated."
+    )
+    original_listing_url: Optional[str] = Field(
+        default=None,
+        description="Original website URL of the internship listing."
+    )
+    verification_status: Optional[str] = Field(
+        default="UNVERIFIED",
+        description="Trust verification status at time of application."
+    )
+    verification_reason: Optional[str] = Field(
+        default=None,
+        description="Audit notes justifying trust verification status."
+    )
+    trust_evidence: Optional[Dict[str, Any]] = Field(
+        default_factory=dict,
+        description="Structured verification audit evidence."
+    )

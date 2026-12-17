@@ -20,3 +20,18 @@ def match_decision_node(state: AIApplicationAgentState):
         match_decisions[internship.internship_id] = match_decision
 
     return {"match_decisions": match_decisions}
+
+
+def match_decision_router(state: AIApplicationAgentState):
+    """Route the graph based on match decision results.
+    Returns 'accepted' if at least one internship has should_continue == True,
+    otherwise 'rejected'.
+    """
+    decisions = state.get("match_decisions", {})
+
+    for decision in decisions.values():
+        if decision.should_continue:
+            return "accepted"
+
+    return "rejected"
+

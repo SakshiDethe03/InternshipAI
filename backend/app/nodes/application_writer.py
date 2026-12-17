@@ -9,13 +9,33 @@ from llm.llm_helper import llm
 from prompt.application_writer_prompt import PROMPT
 
 
+def generate_application_id(candidate_email: str, internship_id: str) -> str:
+    """
+    Generates a deterministic and stable application ID based on candidate email
+    and internship ID.
+
+    - Same candidate + same internship -> exact same application ID
+    - Same candidate + different internship -> different application ID
+    - Different candidates + same internship -> different application ID
+    - Candidate name is never used as a unique identifier.
+    """
+    clean_email = candidate_email.strip().lower()
+    clean_internship_id = internship_id.strip()
+    app_uuid = uuid.uuid5(
+        uuid.NAMESPACE_URL, f"internshipai:{clean_email}:{clean_internship_id}"
+    )
+    return f"APP-{app_uuid.hex[:8]}"
+
+
 def write_application(
     resume: Resume,
     internship: Internship,
     jd_match: JDMatchingResult,
 ) -> ApplicationData:
 
-    application_id = f"APP-{uuid.uuid4().hex[:8]}"
+    application_id = generate_application_id(
+        resume.email, internship.internship_id
+    )
 
     # Build the prompt using information already available
     # from the resume, internship, and JD matching analysis.

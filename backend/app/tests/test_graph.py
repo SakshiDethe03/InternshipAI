@@ -15,9 +15,18 @@ resume = Resume(
 )
 
 
-initial_state = {"resume": resume}
+from langgraph.types import Command
 
-result = graph.invoke(initial_state)
+initial_state = {"resume": resume}
+config = {"configurable": {"thread_id": "test-graph-thread"}}
+
+graph.invoke(initial_state, config)
+snapshot = graph.get_state(config)
+while snapshot.tasks and any(t.interrupts for t in snapshot.tasks):
+    graph.invoke(Command(resume="YES"), config)
+    snapshot = graph.get_state(config)
+
+result = snapshot.values
 
 print("\n========= FINAL STATE =========")
 
@@ -69,5 +78,5 @@ for internship_id, decision in result["match_decisions"].items():
 
 print("\n============= APPLICATION DATA ==============")
 
-for internship_id, application in result["application_data"].items():
+for internship_id, application in result.get("application_data", {}).items():
     print(application)

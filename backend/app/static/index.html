@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>InternshipAI | Candidate Opportunity Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Header & Navigation -->
+  <header class="app-header">
+    <div class="header-container">
+      <div class="brand">
+        <div class="brand-icon">⚡</div>
+        <div>
+          <h1 class="brand-title">InternshipAI</h1>
+          <p class="brand-subtitle">Candidate Opportunity & Trust Verification Dashboard</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <div class="candidate-pill">
+          <span class="candidate-avatar">SD</span>
+          <div class="candidate-info">
+            <span class="candidate-name" id="candidateName">Sakshi Dethe</span>
+            <span class="candidate-role" id="candidateRole">AI Engineer Candidate</span>
+          </div>
+        </div>
+        <button id="syncBtn" class="btn btn-primary" title="Discover opportunities from sources & evaluate trust">
+          <span class="icon">🔄</span> Sync Opportunities
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Layout -->
+  <main class="dashboard-container">
+    <!-- Feedback Alerts / Toasts -->
+    <div id="alertContainer" class="alert-container"></div>
+
+    <!-- Section 1: Dashboard Overview Summary Cards -->
+    <section class="overview-section">
+      <h2 class="section-title">Workflow & Discovery Metrics</h2>
+      <div class="metrics-grid">
+        <!-- 1. Total Discovered -->
+        <div class="metric-card card-total">
+          <div class="metric-header">
+            <span class="metric-label">Total Discovered</span>
+            <span class="metric-icon">🔍</span>
+          </div>
+          <div class="metric-value" id="statTotal">0</div>
+          <div class="metric-footer">Across all registered sources</div>
+        </div>
+
+        <!-- 2. Verified Opportunities -->
+        <div class="metric-card card-verified">
+          <div class="metric-header">
+            <span class="metric-label">Verified Opportunities</span>
+            <span class="metric-icon">🛡️</span>
+          </div>
+          <div class="metric-value" id="statVerified">0</div>
+          <div class="metric-footer text-success">Passed domain & authenticity checks</div>
+        </div>
+
+        <!-- 3. Unverified Opportunities -->
+        <div class="metric-card card-unverified">
+          <div class="metric-header">
+            <span class="metric-label">Unverified Opportunities</span>
+            <span class="metric-icon">⚠️</span>
+          </div>
+          <div class="metric-value" id="statUnverified">0</div>
+          <div class="metric-footer text-warning">Manual review required before submission</div>
+        </div>
+
+        <!-- 4. Suspicious / Rejected -->
+        <div class="metric-card card-blocked">
+          <div class="metric-header">
+            <span class="metric-label">Suspicious / Rejected</span>
+            <span class="metric-icon">🚫</span>
+          </div>
+          <div class="metric-value" id="statBlocked">0</div>
+          <div class="metric-footer text-danger">Blocked by trust policies (auto-safe)</div>
+        </div>
+
+        <!-- 5. Applications Drafted -->
+        <div class="metric-card card-drafted">
+          <div class="metric-header">
+            <span class="metric-label">Applications Drafted</span>
+            <span class="metric-icon">📝</span>
+          </div>
+          <div class="metric-value" id="statDrafted">0</div>
+          <div class="metric-footer">Prepared by AI Application Writer</div>
+        </div>
+
+        <!-- 6. Applications Submitted -->
+        <div class="metric-card card-submitted">
+          <div class="metric-header">
+            <span class="metric-label">Applications Submitted</span>
+            <span class="metric-icon">🚀</span>
+          </div>
+          <div class="metric-value" id="statSubmitted">0</div>
+          <div class="metric-footer text-primary">Successfully delivered to employers</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="dashboard-tabs">
+      <button class="tab-btn active" data-tab="discoveryTab">
+        <span>🔎 Discovered Opportunities</span>
+        <span class="tab-badge" id="discoveryCountBadge">0</span>
+      </button>
+      <button class="tab-btn" data-tab="trackingTab">
+        <span>📋 Application Tracking</span>
+        <span class="tab-badge" id="trackingCountBadge">0</span>
+      </button>
+    </nav>
+
+    <!-- TAB 1: Internship Discovery Section -->
+    <section id="discoveryTab" class="tab-content active">
+      <!-- Search & Filters Toolbar -->
+      <div class="filter-panel">
+        <div class="search-box">
+          <span class="search-icon">🔎</span>
+          <input type="text" id="searchInput" placeholder="Search by role, company, skills, or keywords...">
+        </div>
+        <div class="filters-row">
+          <!-- Trust Status Filter -->
+          <div class="filter-group">
+            <label for="trustFilter">Trust Status:</label>
+            <select id="trustFilter">
+              <option value="">All Statuses</option>
+              <option value="VERIFIED">VERIFIED Only</option>
+              <option value="UNVERIFIED">UNVERIFIED Only</option>
+              <option value="SUSPICIOUS">SUSPICIOUS Only</option>
+              <option value="REJECTED">REJECTED Only</option>
+            </select>
+          </div>
+
+          <!-- Work Mode Filter -->
+          <div class="filter-group">
+            <label for="workModeFilter">Work Mode:</label>
+            <select id="workModeFilter">
+              <option value="">All Work Modes</option>
+              <option value="Remote">Remote</option>
+              <option value="Hybrid">Hybrid</option>
+              <option value="On-site">On-site</option>
+            </select>
+          </div>
+
+          <!-- Source Filter -->
+          <div class="filter-group">
+            <label for="sourceFilter">Source:</label>
+            <select id="sourceFilter">
+              <option value="">All Sources</option>
+              <option value="greenhouse">Greenhouse</option>
+              <option value="mock_portal">Mock Portal</option>
+              <option value="internal">Internal Benchmark</option>
+            </select>
+          </div>
+
+          <!-- Eligibility Filter -->
+          <div class="filter-group">
+            <label for="eligibilityFilter">Eligibility:</label>
+            <select id="eligibilityFilter">
+              <option value="">All Candidates</option>
+              <option value="ELIGIBLE">Eligible Only</option>
+              <option value="INELIGIBLE">Ineligible</option>
+              <option value="PENDING">Pending Check</option>
+            </select>
+          </div>
+
+          <!-- Reset Filter Button -->
+          <button id="resetFiltersBtn" class="btn btn-secondary">Clear Filters</button>
+        </div>
+      </div>
+
+      <!-- Opportunities Listing Grid -->
+      <div id="internshipsContainer" class="internships-grid">
+        <div class="loading-state">Loading discovered opportunities from database...</div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Application Tracking Section -->
+    <section id="trackingTab" class="tab-content">
+      <div class="tracking-panel">
+        <div class="tracking-header">
+          <div>
+            <h3 class="tracking-title">Candidate Application History</h3>
+            <p class="tracking-desc">Real-time status tracking powered by persistent SQLite application storage.</p>
+          </div>
+          <button id="refreshAppsBtn" class="btn btn-secondary">Refresh Tracking</button>
+        </div>
+
+        <div class="table-responsive">
+          <table class="tracking-table">
+            <thead>
+              <tr>
+                <th>App ID</th>
+                <th>Company</th>
+                <th>Role / Title</th>
+                <th>Trust Status</th>
+                <th>Application Status</th>
+                <th>Created At</th>
+                <th>Submitted At</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="applicationsTableBody">
+              <tr>
+                <td colspan="8" class="text-center loading-cell">Loading application records...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Opportunity Details Modal -->
+  <div id="detailsModal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-source-pill" id="modalSource">Source</span>
+          <h2 class="modal-title" id="modalTitle">Internship Title</h2>
+          <p class="modal-company" id="modalCompany">Company Name</p>
+        </div>
+        <button class="modal-close-btn" id="closeDetailsModalBtn">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Trust Verification Explanation Banner -->
+        <div class="trust-banner" id="modalTrustBanner">
+          <div class="trust-banner-header">
+            <span class="trust-status-badge" id="modalTrustStatus">UNVERIFIED</span>
+            <span class="trust-confidence" id="modalTrustConfidence">Confidence: 0%</span>
+          </div>
+          <div class="trust-reason-text" id="modalTrustReason">Trust explanation details...</div>
+          <div class="trust-details-grid">
+            <div id="modalVerifiedDomainsContainer">
+              <strong>Verified Domains:</strong>
+              <span id="modalVerifiedDomains" class="tag-list">None</span>
+            </div>
+            <div id="modalRiskIndicatorsContainer">
+              <strong>Risk Indicators:</strong>
+              <div id="modalRiskIndicators" class="risk-tags">None detected</div>
+            </div>
+          </div>
+          <!-- Audit Evidence Collapsible -->
+          <details class="evidence-details" id="modalEvidenceDetails">
+            <summary>View Verification Audit Evidence</summary>
+            <pre id="modalEvidenceJson">{}</pre>
+          </details>
+        </div>
+
+        <!-- Meta Info Pills -->
+        <div class="meta-pills-row">
+          <span class="meta-pill">📍 <span id="modalLocation">Location</span></span>
+          <span class="meta-pill">💼 <span id="modalWorkMode">Work Mode</span></span>
+          <span class="meta-pill">💰 <span id="modalStipend">Stipend</span></span>
+          <span class="meta-pill">⏱️ <span id="modalDuration">Duration</span></span>
+          <span class="meta-pill">📅 Deadline: <span id="modalDeadline">Rolling</span></span>
+        </div>
+
+        <!-- Resume Matching Evaluation -->
+        <div class="evaluation-card">
+          <div class="evaluation-header">
+            <h4>Candidate Matching & Eligibility</h4>
+            <div class="score-pill" id="modalScorePill">Match Score: 85%</div>
+          </div>
+          <div class="eligibility-status-row">
+            <span>Eligibility Status: <strong id="modalEligibilityStatus">ELIGIBLE</strong></span>
+            <span class="eligibility-reason" id="modalEligibilityReason">Candidate matches required qualification criteria.</span>
+          </div>
+        </div>
+
+        <!-- Description & Requirements -->
+        <div class="content-section">
+          <h4>Role Description</h4>
+          <p class="description-text" id="modalDescription">Detailed job description...</p>
+        </div>
+
+        <div class="content-section">
+          <h4>Required Skills</h4>
+          <div class="skills-list" id="modalSkills"></div>
+        </div>
+
+        <div class="content-section" id="modalCriteriaSection">
+          <h4>Eligibility Criteria</h4>
+          <ul class="criteria-list" id="modalCriteria"></ul>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div class="footer-links">
+          <a id="modalOriginalLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">
+            🌐 View Original Listing
+          </a>
+          <a id="modalApplyLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">
+            🔗 Platform Apply Link
+          </a>
+        </div>
+        <div class="footer-actions" id="modalFooterActions">
+          <button class="btn btn-secondary" id="modalCloseActionBtn">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Application Draft & HITL Review Modal -->
+  <div id="draftModal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-source-pill" id="draftAppId">APP-ID</span>
+          <h2 class="modal-title" id="draftRoleTitle">Application Draft</h2>
+          <p class="modal-company" id="draftCandidateInfo">Candidate: Sakshi Dethe</p>
+        </div>
+        <button class="modal-close-btn" id="closeDraftModalBtn">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Security Trust Warning Banner inside Draft -->
+        <div class="trust-banner" id="draftTrustBanner">
+          <div class="trust-banner-header">
+            <span class="trust-status-badge" id="draftTrustStatus">UNVERIFIED</span>
+            <span class="text-sm">Status: <strong id="draftStatus">DRAFT</strong></span>
+          </div>
+          <div class="trust-reason-text" id="draftTrustReason">Reviewing authenticity.</div>
+        </div>
+
+        <div class="content-section">
+          <h4>Tailored Cover Letter</h4>
+          <div class="cover-letter-box" id="draftCoverLetter"></div>
+        </div>
+
+        <div class="content-section" id="draftAnswersSection">
+          <h4>Custom Application Answers</h4>
+          <div class="answers-container" id="draftAnswers"></div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="closeDraftFooterBtn">Close</button>
+        <div class="action-buttons-group" id="draftActionButtons">
+          <!-- Dynamic HITL Approve / Reject / Submit buttons -->
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Template -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
+

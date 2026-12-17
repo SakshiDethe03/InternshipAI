@@ -21,7 +21,7 @@ def submission_tool(application: ApplicationData) -> SubmittedApplication:
     if success:
         return SubmittedApplication(
             internship_id=application.internship_id,
-            applicant_id=application.name,
+            applicant_id=application.email,
             application_id=application.application_id,
             success=True,
             status="SUBMITTED",
@@ -30,7 +30,7 @@ def submission_tool(application: ApplicationData) -> SubmittedApplication:
 
     return SubmittedApplication(
         internship_id=application.internship_id,
-        applicant_id=application.name,
+        applicant_id=application.email,
         application_id=application.application_id,
         success=False,
         status="FAILED",
