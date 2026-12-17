@@ -76,17 +76,16 @@ class ListingVerifier:
                 evidence={"homograph_detected": True, "detail": homo_msg},
             )
 
-        # 2. Check source listing ID coherence
-        if internship.source_name.lower() == "greenhouse" and internship.source_listing_id:
-            # For Greenhouse, the listing URL typically contains the source_listing_id
+        # 2. Check source listing ID coherence across supported ATS platforms
+        src_lower = (internship.source_name or "").lower()
+        if src_lower in ("greenhouse", "lever", "ashby") and internship.source_listing_id:
             if orig_url and internship.source_listing_id not in orig_url:
                 evidence["id_url_discrepancy"] = True
-                # Not necessarily a hard reject, but adds suspicion
                 return ListingVerificationResult(
                     status=TrustStatus.SUSPICIOUS,
                     confidence=0.75,
                     reason=(
-                        f"Greenhouse listing ID '{internship.source_listing_id}' is not present in "
+                        f"{src_lower.title()} listing ID '{internship.source_listing_id}' is not present in "
                         f"the canonical listing URL '{orig_url}'."
                     ),
                     checked_urls=checked_urls,

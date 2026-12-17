@@ -6,9 +6,11 @@ from pathlib import Path
 from typing import Optional
 
 try:
+    from api.auth import DashboardAuthManager
     from api.handler import DashboardRequestHandler, get_default_candidate_resume
     from db.repository import get_application_repository
 except ModuleNotFoundError:
+    from app.api.auth import DashboardAuthManager
     from app.api.handler import DashboardRequestHandler, get_default_candidate_resume
     from app.db.repository import get_application_repository
 
@@ -17,13 +19,21 @@ def create_dashboard_server(
     host: str = "127.0.0.1",
     port: int = 8000,
     db_path: Optional[str] = None,
+    auth_enabled: Optional[bool] = None,
+    auth_password: Optional[str] = None,
 ) -> ThreadingHTTPServer:
     """
     Factory creating a ThreadingHTTPServer bound to the dashboard request handler.
-    Injects custom db_path onto the server object for isolated testing or custom DBs.
+    Injects custom db_path and DashboardAuthManager onto the server object.
     """
     server = ThreadingHTTPServer((host, port), DashboardRequestHandler)
     server.db_path = db_path
+    server.host = host
+    server.auth_manager = DashboardAuthManager(
+        host=host,
+        auth_enabled=auth_enabled,
+        password=auth_password,
+    )
     return server
 
 
@@ -32,6 +42,8 @@ def run_server(
     port: int = 8000,
     db_path: Optional[str] = None,
     sync_on_start: bool = True,
+    auth_enabled: Optional[bool] = None,
+    auth_password: Optional[str] = None,
 ):
     """
     Runs the candidate dashboard HTTP server.
@@ -45,7 +57,13 @@ def run_server(
         synced = repo.sync_discovered_internships(candidate_resume=resume)
         print(f"[+] Synchronized {len(synced)} opportunities.")
 
-    server = create_dashboard_server(host=host, port=port, db_path=db_path)
+    server = create_dashboard_server(
+        host=host,
+        port=port,
+        db_path=db_path,
+        auth_enabled=auth_enabled,
+        auth_password=auth_password,
+    )
     actual_port = server.server_address[1]
     url = f"http://{host}:{actual_port}"
     print(f"\n=======================================================")
@@ -53,6 +71,13 @@ def run_server(
     print(f"=======================================================")
     print(f"👉 Local URL: {url}")
     print(f"📊 API Root:  {url}/api/dashboard/stats")
+    if server.auth_manager.auth_required:
+        print(f"🔒 Authentication: ENABLED (user: {server.auth_manager.username})")
+        generated_pw = server.auth_manager.get_startup_password_notice()
+        if generated_pw:
+            print(f"🔑 Generated Session Password: {generated_pw}")
+    else:
+        print(f"🔓 Authentication: Localhost-only mode (127.0.0.1)")
     print(f"Press Ctrl+C to terminate.")
     print(f"=======================================================\n")
 
@@ -70,6 +95,7 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8000, help="Port to listen on (default: 8000)")
     parser.add_argument("--no-sync", action="store_true", help="Skip initial discovery and trust sync")
     parser.add_argument("--db-path", default=None, help="Custom SQLite database file path")
+    parser.add_argument("--auth", action="store_true", help="Require dashboard login authentication")
 
     args = parser.parse_args()
     run_server(
@@ -77,5 +103,6 @@ if __name__ == "__main__":
         port=args.port,
         db_path=args.db_path,
         sync_on_start=not args.no_sync,
+        auth_enabled=True if args.auth else None,
     )
 

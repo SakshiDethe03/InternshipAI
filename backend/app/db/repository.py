@@ -42,6 +42,9 @@ class ApplicationRepository:
             ("verification_status", "TEXT DEFAULT 'UNVERIFIED'"),
             ("verification_reason", "TEXT"),
             ("trust_evidence_json", "TEXT"),
+            ("submission_mode", "TEXT DEFAULT 'mock'"),
+            ("external_reference", "TEXT"),
+            ("submission_message", "TEXT"),
         ]
 
         for col_name, col_def in columns_to_add:
@@ -74,6 +77,9 @@ class ApplicationRepository:
                     verification_status TEXT DEFAULT 'UNVERIFIED',
                     verification_reason TEXT,
                     trust_evidence_json TEXT,
+                    submission_mode TEXT DEFAULT 'mock',
+                    external_reference TEXT,
+                    submission_message TEXT,
                     UNIQUE(candidate_email, internship_id)
                 );
                 """
@@ -397,30 +403,35 @@ class ApplicationRepository:
         application_id: str,
         new_status: str,
         submitted_at: Optional[str] = None,
+        submission_mode: Optional[str] = None,
+        external_reference: Optional[str] = None,
+        submission_message: Optional[str] = None,
     ) -> bool:
-        """Updates the status and timestamps for an application."""
+        """Updates the status, timestamps, and submission metadata for an application."""
         now_iso = datetime.now(timezone.utc).isoformat()
         clean_app_id = application_id.strip()
 
+        set_clauses = ["application_status = ?", "updated_at = ?"]
+        params: list = [new_status, now_iso]
+
+        if submitted_at:
+            set_clauses.append("submitted_at = ?")
+            params.append(submitted_at)
+        if submission_mode is not None:
+            set_clauses.append("submission_mode = ?")
+            params.append(submission_mode)
+        if external_reference is not None:
+            set_clauses.append("external_reference = ?")
+            params.append(external_reference)
+        if submission_message is not None:
+            set_clauses.append("submission_message = ?")
+            params.append(submission_message)
+
+        params.append(clean_app_id)
+        query = f"UPDATE applications SET {', '.join(set_clauses)} WHERE application_id = ?"
+
         with self._get_conn() as conn:
-            if submitted_at:
-                cur = conn.execute(
-                    """
-                    UPDATE applications
-                    SET application_status = ?, updated_at = ?, submitted_at = ?
-                    WHERE application_id = ?
-                    """,
-                    (new_status, now_iso, submitted_at, clean_app_id),
-                )
-            else:
-                cur = conn.execute(
-                    """
-                    UPDATE applications
-                    SET application_status = ?, updated_at = ?
-                    WHERE application_id = ?
-                    """,
-                    (new_status, now_iso, clean_app_id),
-                )
+            cur = conn.execute(query, tuple(params))
             conn.commit()
             return cur.rowcount > 0
 
@@ -803,7 +814,8 @@ class ApplicationRepository:
         """
         with self._get_conn() as conn:
             query = """
-                SELECT a.*, i.company_name AS joined_company, i.location AS joined_location
+                SELECT a.*, i.company_name AS joined_company, i.location AS joined_location,
+                       i.application_url AS joined_application_url
                 FROM applications a
                 LEFT JOIN internships i ON a.internship_id = i.internship_id
             """
@@ -838,6 +850,7 @@ class ApplicationRepository:
                     else:
                         company = "Hiring Organization"
 
+                keys = row.keys()
                 results.append({
                     "application_id": row["application_id"],
                     "candidate_email": row["candidate_email"],
@@ -849,10 +862,14 @@ class ApplicationRepository:
                     "created_at": row["created_at"],
                     "submitted_at": row["submitted_at"],
                     "updated_at": row["updated_at"],
-                    "source_name": row["source_name"] if "source_name" in row.keys() else "internal",
-                    "original_listing_url": row["original_listing_url"] if "original_listing_url" in row.keys() else None,
-                    "verification_status": row["verification_status"] if "verification_status" in row.keys() else "UNVERIFIED",
-                    "verification_reason": row["verification_reason"] if "verification_reason" in row.keys() else None,
+                    "source_name": row["source_name"] if "source_name" in keys else "internal",
+                    "original_listing_url": row["original_listing_url"] if "original_listing_url" in keys else None,
+                    "application_url": row["joined_application_url"] if "joined_application_url" in keys else None,
+                    "verification_status": row["verification_status"] if "verification_status" in keys else "UNVERIFIED",
+                    "verification_reason": row["verification_reason"] if "verification_reason" in keys else None,
+                    "submission_mode": row["submission_mode"] if ("submission_mode" in keys and row["submission_mode"]) else "mock",
+                    "external_reference": row["external_reference"] if "external_reference" in keys else None,
+                    "submission_message": row["submission_message"] if "submission_message" in keys else None,
                     "cover_letter": row["cover_letter"] or "",
                     "answers": answers,
                     "trust_evidence": evidence,
@@ -971,11 +988,17 @@ class ApplicationRepository:
             res["workflow"] = resumed_info
         return res
 
-    def submit_application_by_id(self, application_id: str) -> dict:
+    def submit_application_by_id(
+        self,
+        application_id: str,
+        mode: Optional[str] = None,
+        webhook_url: Optional[str] = None,
+    ) -> dict:
         """
-        Submits an approved application.
+        Submits an approved application using the modular submission boundary.
         Strict safety:
-        1. Must be in APPROVED status (or already SUBMITTED for idempotent repeat).
+        1. Must be in APPROVED (or retryable FAILED / MANUAL_ACTION_REQUIRED) status
+           (or already SUBMITTED for idempotent repeat).
         2. Must NOT be SUSPICIOUS or REJECTED.
         """
         clean_id = application_id.strip()
@@ -985,20 +1008,29 @@ class ApplicationRepository:
 
         ver_status = (getattr(app, "verification_status", "UNVERIFIED") or "UNVERIFIED").upper()
         if ver_status in ["SUSPICIOUS", "REJECTED"]:
-            self.update_application_status(clean_id, "BLOCKED_UNSAFE")
+            self.update_application_status(
+                clean_id,
+                "BLOCKED_UNSAFE",
+                submission_mode="blocked",
+                submission_message=f"Blocked unsafe submission for {ver_status} listing.",
+            )
             raise ValueError(
                 f"Security policy violation: Cannot submit a {ver_status} opportunity. Blocked unsafe submission."
             )
 
         # Idempotent handling: If already submitted
         if app.status == "SUBMITTED":
+            record = self.get_application_record_by_id(clean_id) or {}
             return {
                 "application_id": clean_id,
                 "status": "SUBMITTED",
+                "submitted_at": record.get("submitted_at"),
+                "submission_mode": record.get("submission_mode") or "mock",
+                "external_reference": record.get("external_reference"),
                 "message": "Application already submitted.",
             }
 
-        if app.status != "APPROVED":
+        if app.status not in ("APPROVED", "FAILED", "MANUAL_ACTION_REQUIRED"):
             raise ValueError(
                 f"Application must be APPROVED before submission. Current status: '{app.status}'."
             )
@@ -1008,22 +1040,59 @@ class ApplicationRepository:
         except ModuleNotFoundError:
             from app.tools.submission_tool import submission_tool
 
-        result = submission_tool(app)
+        internship_rec = self.get_internship_by_id(app.internship_id) or {}
+        app_url = internship_rec.get("application_url") or getattr(app, "original_listing_url", None)
+        src_name = internship_rec.get("source_name") or getattr(app, "source_name", "internal")
+        src_listing_id = internship_rec.get("source_listing_id")
+
+        result = submission_tool(
+            app,
+            mode=mode,
+            application_url=app_url,
+            source_name=src_name,
+            source_listing_id=src_listing_id,
+            webhook_url=webhook_url,
+        )
         now_iso = datetime.now(timezone.utc).isoformat()
         if result.success:
-            self.update_application_status(clean_id, "SUBMITTED", submitted_at=now_iso)
+            self.update_application_status(
+                clean_id,
+                "SUBMITTED",
+                submitted_at=now_iso,
+                submission_mode=result.submission_mode,
+                external_reference=result.external_reference,
+                submission_message=result.message,
+            )
             return {
                 "application_id": clean_id,
                 "status": "SUBMITTED",
                 "submitted_at": now_iso,
-                "message": "Application successfully submitted.",
+                "submission_mode": result.submission_mode,
+                "external_reference": result.external_reference,
+                "application_url": result.application_url,
+                "message": result.message,
             }
         else:
-            self.update_application_status(clean_id, "FAILED")
+            final_status = (
+                result.status
+                if result.status in ("MANUAL_ACTION_REQUIRED", "BLOCKED_UNSAFE")
+                else "FAILED"
+            )
+            self.update_application_status(
+                clean_id,
+                final_status,
+                submission_mode=result.submission_mode,
+                external_reference=result.external_reference,
+                submission_message=result.message,
+            )
             return {
                 "application_id": clean_id,
-                "status": "FAILED",
-                "message": "Application submission failed at destination portal.",
+                "status": final_status,
+                "submission_mode": result.submission_mode,
+                "external_reference": result.external_reference,
+                "application_url": result.application_url,
+                "http_status": result.http_status,
+                "message": result.message,
             }
 
     def sync_discovered_internships(
@@ -1066,12 +1135,25 @@ class ApplicationRepository:
         # 1. Internal benchmark listings (INT001, INT002, INT003)
         all_raw.extend(benchmark_internships)
 
-        # 2. Mock portal listings
+        # 2. Mock portal + configured ATS sources (Lever, Ashby)
         try:
             mock_src = MockInternshipSource()
             all_raw.extend(mock_src.get_internships())
         except Exception:
             pass
+
+        try:
+            from sources.lever_source import LeverSource
+            from sources.ashby_source import AshbySource
+        except ModuleNotFoundError:
+            from app.sources.lever_source import LeverSource
+            from app.sources.ashby_source import AshbySource
+
+        for ats_src in (LeverSource(), AshbySource()):
+            try:
+                all_raw.extend(ats_src.get_internships())
+            except Exception:
+                pass
 
         # 3. Dedicated Trust Evaluation Benchmark Samples (Verified, Suspicious, Rejected)
         # To demonstrate candidate dashboard trust filtering and safety indicators

@@ -52,49 +52,59 @@ class CompanyVerifier:
         # Scenario A: Company is present in the Verified Registry
         # -------------------------------------------------------------
         if matched_entry:
-            # 1. If source is Greenhouse, verify the board token
-            if source_name.lower() == "greenhouse" or (application_url and "greenhouse.io" in application_url.lower()):
-                extracted_token = (
-                    DomainVerifier.extract_greenhouse_board_token(application_url or "")
-                    or DomainVerifier.extract_greenhouse_board_token(original_listing_url or "")
+            # 1. Verify ATS board token for Greenhouse, Lever, or Ashby uniformly
+            ats_hosts = {
+                "greenhouse": ["boards.greenhouse.io"],
+                "lever": ["jobs.lever.co"],
+                "ashby": ["jobs.ashbyhq.com"],
+            }
+            platform, extracted_token = DomainVerifier.extract_ats_board(
+                application_url or "", source_hint=source_name
+            )
+            if not extracted_token:
+                p2, t2 = DomainVerifier.extract_ats_board(
+                    original_listing_url or "", source_hint=source_name
                 )
-                if extracted_token:
-                    is_auth = self.registry.is_board_authorized(
-                        matched_entry.company_name, "greenhouse", extracted_token
+                platform = platform or p2
+                extracted_token = t2
+
+            if platform and extracted_token:
+                display_platform = platform.title()
+                is_auth = self.registry.is_board_authorized(
+                    matched_entry.company_name, platform, extracted_token
+                )
+                if is_auth:
+                    return CompanyVerificationResult(
+                        status=TrustStatus.VERIFIED,
+                        confidence=0.95,
+                        reason=(
+                            f"Employer '{matched_entry.company_name}' is verified in registry with "
+                            f"authorized {display_platform} board token '{extracted_token}'."
+                        ),
+                        verified_domains=matched_entry.official_domains + ats_hosts.get(platform, []),
+                        evidence={
+                            "registry_match": matched_entry.canonical_slug,
+                            "ats_platform": platform,
+                            "board_token": extracted_token,
+                            "token_authorized": True,
+                        },
                     )
-                    if is_auth:
-                        return CompanyVerificationResult(
-                            status=TrustStatus.VERIFIED,
-                            confidence=0.95,
-                            reason=(
-                                f"Employer '{matched_entry.company_name}' is verified in registry with "
-                                f"authorized Greenhouse board token '{extracted_token}'."
-                            ),
-                            verified_domains=matched_entry.official_domains + ["boards.greenhouse.io"],
-                            evidence={
-                                "registry_match": matched_entry.canonical_slug,
-                                "board_token": extracted_token,
-                                "token_authorized": True,
-                            },
-                        )
-                    else:
-                        # Claimed company is in registry, but the board token is NOT authorized for it!
-                        # e.g., Job says "Google", but Greenhouse board token is "acme-recruiting"
-                        return CompanyVerificationResult(
-                            status=TrustStatus.SUSPICIOUS,
-                            confidence=0.90,
-                            reason=(
-                                f"Listing claims to be from '{matched_entry.company_name}', but uses "
-                                f"unauthorized Greenhouse board token '{extracted_token}'."
-                            ),
-                            verified_domains=matched_entry.official_domains,
-                            evidence={
-                                "registry_match": matched_entry.canonical_slug,
-                                "board_token": extracted_token,
-                                "token_authorized": False,
-                                "impersonation_risk": True,
-                            },
-                        )
+                return CompanyVerificationResult(
+                    status=TrustStatus.SUSPICIOUS,
+                    confidence=0.90,
+                    reason=(
+                        f"Listing claims to be from '{matched_entry.company_name}', but uses "
+                        f"unauthorized {display_platform} board token '{extracted_token}'."
+                    ),
+                    verified_domains=matched_entry.official_domains,
+                    evidence={
+                        "registry_match": matched_entry.canonical_slug,
+                        "ats_platform": platform,
+                        "board_token": extracted_token,
+                        "token_authorized": False,
+                        "impersonation_risk": True,
+                    },
+                )
 
             # 2. If application URL is on official company domain
             if application_url:

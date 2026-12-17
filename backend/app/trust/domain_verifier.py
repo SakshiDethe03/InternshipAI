@@ -236,3 +236,49 @@ class DomainVerifier:
             return path_parts[0].strip().lower()
 
         return None
+
+    @classmethod
+    def extract_lever_company_slug(cls, url: str) -> Optional[str]:
+        """Extracts company slug from https://jobs.lever.co/{company_slug}/..."""
+        if not url:
+            return None
+        parsed = urlparse(url)
+        host = parsed.netloc.lower()
+        if "lever.co" not in host:
+            return None
+        path_parts = [p for p in parsed.path.split("/") if p]
+        if not path_parts:
+            return None
+        if host == "api.lever.co" and len(path_parts) >= 3 and path_parts[0] == "v0":
+            return path_parts[2].strip().lower()
+        return path_parts[0].strip().lower()
+
+    @classmethod
+    def extract_ashby_board_name(cls, url: str) -> Optional[str]:
+        """Extracts job board name from https://jobs.ashbyhq.com/{board_name}/..."""
+        if not url:
+            return None
+        parsed = urlparse(url)
+        host = parsed.netloc.lower()
+        if "ashbyhq.com" not in host:
+            return None
+        path_parts = [p for p in parsed.path.split("/") if p]
+        if not path_parts:
+            return None
+        if host == "api.ashbyhq.com" and len(path_parts) >= 3 and path_parts[0] == "posting-api":
+            return path_parts[2].strip().lower()
+        return path_parts[0].strip().lower()
+
+    @classmethod
+    def extract_ats_board(cls, url: str, source_hint: str = "") -> Tuple[Optional[str], Optional[str]]:
+        """Uniformly extracts (ats_platform, board_token) for Greenhouse, Lever, or Ashby."""
+        hint = (source_hint or "").strip().lower()
+        lowered_url = (url or "").lower()
+
+        if hint == "greenhouse" or "greenhouse.io" in lowered_url:
+            return "greenhouse", cls.extract_greenhouse_board_token(url)
+        if hint == "lever" or "lever.co" in lowered_url:
+            return "lever", cls.extract_lever_company_slug(url)
+        if hint == "ashby" or "ashbyhq.com" in lowered_url:
+            return "ashby", cls.extract_ashby_board_name(url)
+        return None, None

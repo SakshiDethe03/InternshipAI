@@ -1120,3 +1120,198 @@ body {
   color: var(--neutral-500);
 }
 
+/* ==========================================================================
+   Live Workflow Banner & Modals Forms
+   ========================================================================== */
+
+.workflow-banner {
+  background: #ffffff;
+  border: 1px solid #bfdbfe;
+  border-left: 4px solid var(--primary);
+  border-radius: var(--radius-md);
+  padding: 0.9rem 1.25rem;
+  margin-bottom: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.workflow-banner.hidden {
+  display: none;
+}
+
+.workflow-banner.status-paused {
+  border-color: var(--warning-border);
+  border-left-color: var(--warning);
+  background: #fffbeb;
+}
+
+.workflow-banner.status-success {
+  border-color: var(--success-border);
+  border-left-color: var(--success);
+  background: #ecfdf5;
+}
+
+.workflow-banner.status-error {
+  border-color: var(--danger-border);
+  border-left-color: var(--danger);
+  background: #fef2f2;
+}
+
+.workflow-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.workflow-spinner {
+  font-size: 1.4rem;
+}
+
+.workflow-banner-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--neutral-900);
+}
+
+.workflow-banner-subtitle {
+  font-size: 0.8rem;
+  color: var(--neutral-600);
+}
+
+.workflow-banner-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.form-group.hidden {
+  display: none;
+}
+
+.form-group label {
+  font-size: 0.775rem;
+  font-weight: 600;
+  color: var(--neutral-700);
+}
+
+.form-group input,
+.form-group select,
+.form-group textarea {
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--neutral-300);
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  font-family: inherit;
+  color: var(--neutral-900);
+  background: #ffffff;
+}
+
+.form-group input:focus,
+.form-group select:focus,
+.form-group textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.825rem;
+  color: var(--neutral-800);
+  background: var(--neutral-50);
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--neutral-200);
+}
+
+.submission-panel {
+  background: var(--neutral-50);
+  border: 1px solid var(--neutral-200);
+  border-radius: var(--radius-md);
+  padding: 1rem;
+}
+
+.submission-panel.hidden,
+.submission-receipt.hidden {
+  display: none;
+}
+
+.submission-panel h4 {
+  font-size: 0.875rem;
+  font-weight: 700;
+  margin-bottom: 0.65rem;
+  color: var(--neutral-800);
+}
+
+.submission-controls-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+.submission-hint {
+  font-size: 0.75rem;
+  color: var(--neutral-500);
+  margin-top: 0.5rem;
+}
+
+.submission-receipt {
+  border-radius: var(--radius-md);
+  padding: 0.9rem 1rem;
+  font-size: 0.825rem;
+  border: 1px solid var(--neutral-200);
+  background: var(--neutral-50);
+}
+
+.submission-receipt.receipt-manual {
+  background: #fffbeb;
+  border-color: var(--warning-border);
+  color: #92400e;
+}
+
+.submission-receipt.receipt-success {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: #065f46;
+}
+
+.submission-receipt.receipt-error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: #991b1b;
+}
+
+.app-badge-manual {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.hidden {
+  display: none !important;
+}
+
+@media (max-width: 640px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+

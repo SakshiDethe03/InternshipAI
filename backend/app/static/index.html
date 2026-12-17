@@ -25,8 +25,14 @@
             <span class="candidate-role" id="candidateRole">AI Engineer Candidate</span>
           </div>
         </div>
+        <button id="runWorkflowBtn" class="btn btn-success" title="Run full LangGraph agent workflow with LLM tailoring">
+          <span class="icon">▶</span> Run AI Agent
+        </button>
         <button id="syncBtn" class="btn btn-primary" title="Discover opportunities from sources & evaluate trust">
           <span class="icon">🔄</span> Sync Opportunities
+        </button>
+        <button id="logoutBtn" class="btn btn-secondary hidden" title="Sign out of dashboard session">
+          Sign Out
         </button>
       </div>
     </div>
@@ -36,6 +42,18 @@
   <main class="dashboard-container">
     <!-- Feedback Alerts / Toasts -->
     <div id="alertContainer" class="alert-container"></div>
+
+    <!-- Active Live Workflow Banner -->
+    <div id="workflowStatusBanner" class="workflow-banner hidden">
+      <div class="workflow-banner-main">
+        <span class="workflow-spinner" id="workflowBannerIcon">🤖</span>
+        <div>
+          <div class="workflow-banner-title" id="workflowBannerTitle">Live LangGraph Execution</div>
+          <div class="workflow-banner-subtitle" id="workflowBannerSubtitle">Initializing workflow...</div>
+        </div>
+      </div>
+      <div class="workflow-banner-actions" id="workflowBannerActions"></div>
+    </div>
 
     <!-- Section 1: Dashboard Overview Summary Cards -->
     <section class="overview-section">
@@ -153,6 +171,8 @@
             <select id="sourceFilter">
               <option value="">All Sources</option>
               <option value="greenhouse">Greenhouse</option>
+              <option value="lever">Lever</option>
+              <option value="ashby">Ashby</option>
               <option value="mock_portal">Mock Portal</option>
               <option value="internal">Internal Benchmark</option>
             </select>
@@ -338,6 +358,31 @@
           <h4>Custom Application Answers</h4>
           <div class="answers-container" id="draftAnswers"></div>
         </div>
+
+        <!-- Submission Configuration / Delivery Details -->
+        <div class="submission-panel hidden" id="draftSubmissionPanel">
+          <h4>Submission Delivery Settings</h4>
+          <div class="submission-controls-grid">
+            <div class="form-group">
+              <label for="submissionModeSelect">Submission Mode</label>
+              <select id="submissionModeSelect">
+                <option value="live">Live Portal / Authorized API (with Safe Manual Fallback)</option>
+                <option value="mock">Simulated / Dry-Run (Mock Mode)</option>
+                <option value="webhook">Authorized Submission Webhook</option>
+                <option value="greenhouse_api">Greenhouse Board API (Requires API Key)</option>
+              </select>
+            </div>
+            <div class="form-group hidden" id="webhookUrlGroup">
+              <label for="submissionWebhookInput">Webhook Endpoint URL</label>
+              <input type="url" id="submissionWebhookInput" placeholder="https://your-ats-bridge.example.com/apply">
+            </div>
+          </div>
+          <p class="submission-hint" id="submissionModeHint">
+            Live mode uses configured ATS/webhook credentials and safely directs you to the official link if CAPTCHA or manual login is required.
+          </p>
+        </div>
+
+        <div class="submission-receipt hidden" id="draftSubmissionReceipt"></div>
       </div>
 
       <div class="modal-footer">
@@ -345,6 +390,100 @@
         <div class="action-buttons-group" id="draftActionButtons">
           <!-- Dynamic HITL Approve / Reject / Submit buttons -->
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Run Live LangGraph Workflow Modal -->
+  <div id="workflowRunModal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-source-pill">LangGraph Orchestrator</span>
+          <h2 class="modal-title">Run Live AI Application Workflow</h2>
+          <p class="modal-company">Executes Trust Audit → Eligibility → LLM JD Matching → Tailored Drafting → HITL Gate</p>
+        </div>
+        <button class="modal-close-btn" id="closeWorkflowModalBtn">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="wfCandidateName">Candidate Name</label>
+            <input type="text" id="wfCandidateName" value="Sakshi Dethe">
+          </div>
+          <div class="form-group">
+            <label for="wfCandidateEmail">Candidate Email</label>
+            <input type="email" id="wfCandidateEmail" value="sakshi@example.com">
+          </div>
+          <div class="form-group">
+            <label for="wfCandidateRole">Target Role</label>
+            <input type="text" id="wfCandidateRole" value="AI Engineer">
+          </div>
+          <div class="form-group">
+            <label for="wfCandidateExperience">Experience</label>
+            <input type="text" id="wfCandidateExperience" value="Fresher">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="wfCandidateSkills">Skills (comma-separated)</label>
+          <input type="text" id="wfCandidateSkills" value="Python, Generative AI, LangGraph, Git, SQL, RAG, LangChain">
+        </div>
+
+        <div class="form-group">
+          <label for="wfCandidateSummary">Profile Summary</label>
+          <textarea id="wfCandidateSummary" rows="2">Final-year B.Tech student interested in Agentic AI.</textarea>
+        </div>
+
+        <div class="form-group">
+          <label for="wfTargetInternship">Target Opportunity Scope</label>
+          <select id="wfTargetInternship">
+            <option value="">Default Benchmark Discovery (Recent Listings)</option>
+          </select>
+        </div>
+
+        <div class="checkbox-row">
+          <input type="checkbox" id="wfAutonomousMode">
+          <label for="wfAutonomousMode">
+            Enable Autonomous Mode for <strong>VERIFIED</strong> listings only
+            <span class="text-muted">(Unverified listings always pause for HITL review)</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="cancelWorkflowModalBtn">Cancel</button>
+        <button class="btn btn-success" id="startWorkflowSubmitBtn">
+          ▶ Start Live Workflow Run
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Authentication Login Modal -->
+  <div id="loginModal" class="modal-overlay hidden">
+    <div class="modal-card" style="max-width: 440px;">
+      <div class="modal-header">
+        <div>
+          <span class="modal-source-pill">Dashboard Security</span>
+          <h2 class="modal-title">Sign In to InternshipAI</h2>
+          <p class="modal-company">Authentication is required for non-local or protected access.</p>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="loginUsernameInput">Username</label>
+          <input type="text" id="loginUsernameInput" value="candidate" autocomplete="username">
+        </div>
+        <div class="form-group">
+          <label for="loginPasswordInput">Password</label>
+          <input type="password" id="loginPasswordInput" placeholder="Enter dashboard password" autocomplete="current-password">
+        </div>
+        <div id="loginErrorMsg" class="submission-receipt receipt-error hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="loginSubmitBtn">🔐 Sign In</button>
       </div>
     </div>
   </div>

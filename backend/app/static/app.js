@@ -34,7 +34,35 @@ const elements = {
   eligibilityFilter: document.getElementById("eligibilityFilter"),
   resetFiltersBtn: document.getElementById("resetFiltersBtn"),
   syncBtn: document.getElementById("syncBtn"),
+  runWorkflowBtn: document.getElementById("runWorkflowBtn"),
   refreshAppsBtn: document.getElementById("refreshAppsBtn"),
+
+  // Workflow Banner & Modal
+  workflowStatusBanner: document.getElementById("workflowStatusBanner"),
+  workflowBannerIcon: document.getElementById("workflowBannerIcon"),
+  workflowBannerTitle: document.getElementById("workflowBannerTitle"),
+  workflowBannerSubtitle: document.getElementById("workflowBannerSubtitle"),
+  workflowBannerActions: document.getElementById("workflowBannerActions"),
+  workflowRunModal: document.getElementById("workflowRunModal"),
+  closeWorkflowModalBtn: document.getElementById("closeWorkflowModalBtn"),
+  cancelWorkflowModalBtn: document.getElementById("cancelWorkflowModalBtn"),
+  startWorkflowSubmitBtn: document.getElementById("startWorkflowSubmitBtn"),
+  wfCandidateName: document.getElementById("wfCandidateName"),
+  wfCandidateEmail: document.getElementById("wfCandidateEmail"),
+  wfCandidateRole: document.getElementById("wfCandidateRole"),
+  wfCandidateExperience: document.getElementById("wfCandidateExperience"),
+  wfCandidateSkills: document.getElementById("wfCandidateSkills"),
+  wfCandidateSummary: document.getElementById("wfCandidateSummary"),
+  wfTargetInternship: document.getElementById("wfTargetInternship"),
+  wfAutonomousMode: document.getElementById("wfAutonomousMode"),
+
+  // Auth Elements
+  logoutBtn: document.getElementById("logoutBtn"),
+  loginModal: document.getElementById("loginModal"),
+  loginUsernameInput: document.getElementById("loginUsernameInput"),
+  loginPasswordInput: document.getElementById("loginPasswordInput"),
+  loginErrorMsg: document.getElementById("loginErrorMsg"),
+  loginSubmitBtn: document.getElementById("loginSubmitBtn"),
 
   // Containers
   internshipsContainer: document.getElementById("internshipsContainer"),
@@ -87,6 +115,11 @@ const elements = {
   draftCoverLetter: document.getElementById("draftCoverLetter"),
   draftAnswers: document.getElementById("draftAnswers"),
   draftAnswersSection: document.getElementById("draftAnswersSection"),
+  draftSubmissionPanel: document.getElementById("draftSubmissionPanel"),
+  submissionModeSelect: document.getElementById("submissionModeSelect"),
+  webhookUrlGroup: document.getElementById("webhookUrlGroup"),
+  submissionWebhookInput: document.getElementById("submissionWebhookInput"),
+  draftSubmissionReceipt: document.getElementById("draftSubmissionReceipt"),
   draftActionButtons: document.getElementById("draftActionButtons"),
 };
 
@@ -234,6 +267,10 @@ function getApplicationBadge(status) {
     return `<span class="app-badge app-badge-submitted">SUBMITTED</span>`;
   } else if (st === "APPROVED") {
     return `<span class="app-badge app-badge-approved">APPROVED</span>`;
+  } else if (st === "MANUAL_ACTION_REQUIRED") {
+    return `<span class="app-badge app-badge-manual">MANUAL APPLY NEEDED</span>`;
+  } else if (st === "FAILED") {
+    return `<span class="app-badge app-badge-blocked">FAILED</span>`;
   } else if (st === "REJECTED") {
     return `<span class="app-badge app-badge-rejected">REJECTED</span>`;
   } else if (st === "BLOCKED_UNSAFE") {
@@ -466,6 +503,9 @@ async function openDetailsModal(internshipId) {
     } else {
       elements.modalFooterActions.innerHTML = `
         <button class="btn btn-secondary" onclick="closeDetailsModal()">Close</button>
+        <button class="btn btn-success" onclick="openWorkflowModalForInternship('${escapeHtml(item.internship_id)}')">
+          ▶ Run AI Workflow
+        </button>
       `;
     }
 
@@ -513,8 +553,48 @@ async function openDraftModal(applicationId) {
       elements.draftAnswersSection.style.display = "none";
     }
 
-    // Dynamic Action Buttons
+    // Submission Delivery Panel & Receipt
     const appStatus = (app.application_status || "DRAFT").toUpperCase();
+    const canConfigureSubmit =
+      vStatus !== "SUSPICIOUS" &&
+      vStatus !== "REJECTED" &&
+      ["APPROVED", "FAILED", "MANUAL_ACTION_REQUIRED"].includes(appStatus);
+
+    if (elements.draftSubmissionPanel) {
+      elements.draftSubmissionPanel.classList.toggle("hidden", !canConfigureSubmit);
+    }
+
+    if (elements.draftSubmissionReceipt) {
+      const subMode = app.submission_mode || "mock";
+      const subMsg = app.submission_message;
+      const extRef = app.external_reference;
+      const targetApplyUrl = app.application_url || app.original_listing_url;
+
+      if (appStatus === "SUBMITTED") {
+        elements.draftSubmissionReceipt.className = "submission-receipt receipt-success";
+        elements.draftSubmissionReceipt.innerHTML = `
+          <strong>Delivery Mode:</strong> ${escapeHtml(subMode.toUpperCase())}
+          ${extRef ? ` &middot; <strong>Reference ID:</strong> <code>${escapeHtml(extRef)}</code>` : ""}
+          ${subMsg ? `<div style="margin-top: 0.3rem;">${escapeHtml(subMsg)}</div>` : ""}
+        `;
+      } else if (appStatus === "MANUAL_ACTION_REQUIRED") {
+        elements.draftSubmissionReceipt.className = "submission-receipt receipt-manual";
+        elements.draftSubmissionReceipt.innerHTML = `
+          <strong>Manual Submission Required:</strong> ${escapeHtml(subMsg || "Complete application directly on the company portal.")}
+          ${targetApplyUrl ? `<div style="margin-top: 0.5rem;"><a href="${escapeHtml(targetApplyUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">🔗 Open Official Apply Page</a></div>` : ""}
+        `;
+      } else if (appStatus === "FAILED") {
+        elements.draftSubmissionReceipt.className = "submission-receipt receipt-error";
+        elements.draftSubmissionReceipt.innerHTML = `
+          <strong>Submission Failed (${escapeHtml(subMode)}):</strong> ${escapeHtml(subMsg || "Portal returned an error.")}
+        `;
+      } else {
+        elements.draftSubmissionReceipt.className = "submission-receipt hidden";
+        elements.draftSubmissionReceipt.innerHTML = "";
+      }
+    }
+
+    // Dynamic Action Buttons
     let buttonsHtml = "";
 
     if (vStatus === "SUSPICIOUS" || vStatus === "REJECTED") {
@@ -529,10 +609,11 @@ async function openDraftModal(applicationId) {
           ✓ Submitted on ${formatDate(app.submitted_at)}
         </span>
       `;
-    } else if (appStatus === "APPROVED") {
+    } else if (appStatus === "APPROVED" || appStatus === "FAILED" || appStatus === "MANUAL_ACTION_REQUIRED") {
+      const btnLabel = appStatus === "APPROVED" ? "🚀 Submit Application Now" : "🔄 Retry Submission";
       buttonsHtml = `
         <button class="btn btn-primary" onclick="submitApplication('${app.application_id}')">
-          🚀 Submit Application Now
+          ${btnLabel}
         </button>
       `;
     } else if (appStatus === "REJECTED") {
@@ -599,15 +680,200 @@ async function rejectApplication(appId) {
 
 async function submitApplication(appId) {
   try {
-    const res = await fetch(`/api/applications/${appId}/submit`, { method: "POST" });
+    const mode = elements.submissionModeSelect ? elements.submissionModeSelect.value : "live";
+    const webhookUrl = elements.submissionWebhookInput ? elements.submissionWebhookInput.value.trim() : "";
+    const payload = { mode };
+    if (webhookUrl) {
+      payload.webhook_url = webhookUrl;
+    }
+
+    const res = await fetch(`/api/applications/${appId}/submit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Submission failed.");
 
-    showToast("🚀 Application successfully submitted!");
+    if (data.status === "SUBMITTED") {
+      showToast(data.message || "🚀 Application successfully submitted!");
+    } else if (data.status === "MANUAL_ACTION_REQUIRED") {
+      showToast("Manual action required on portal — use the official apply link.", true);
+    } else {
+      showToast(data.message || "Submission did not complete.", true);
+    }
+
     await Promise.all([fetchStats(), fetchApplications()]);
     openDraftModal(appId); // Refresh modal view
   } catch (err) {
     showToast(err.message, true);
+  }
+}
+
+// ============================================================================
+// Live LangGraph Workflow Execution & Polling
+// ============================================================================
+
+let workflowPollTimer = null;
+
+async function openWorkflowModalForInternship(internshipId = "") {
+  if (elements.detailsModal && !elements.detailsModal.classList.contains("hidden")) {
+    closeDetailsModal();
+  }
+
+  // Populate opportunity selector with non-blocked opportunities
+  if (elements.wfTargetInternship) {
+    const eligibleOptions = state.internships
+      .filter(i => !["SUSPICIOUS", "REJECTED"].includes((i.verification_status || "").toUpperCase()))
+      .map(i => `<option value="${escapeHtml(i.internship_id)}">${escapeHtml(i.company_name)} — ${escapeHtml(i.internship_title)} (${escapeHtml(i.verification_status)})</option>`)
+      .join("");
+    elements.wfTargetInternship.innerHTML = `<option value="">Default Benchmark Discovery (Recent Listings)</option>${eligibleOptions}`;
+    if (internshipId) {
+      elements.wfTargetInternship.value = internshipId;
+    }
+  }
+
+  // Prefill from backend candidate profile
+  try {
+    const res = await fetch("/api/candidate/profile");
+    if (res.ok) {
+      const profile = await res.json();
+      if (profile.name && elements.wfCandidateName) elements.wfCandidateName.value = profile.name;
+      if (profile.email && elements.wfCandidateEmail) elements.wfCandidateEmail.value = profile.email;
+      if (profile.role && elements.wfCandidateRole) elements.wfCandidateRole.value = profile.role;
+      if (profile.experience && elements.wfCandidateExperience) elements.wfCandidateExperience.value = profile.experience;
+      if (Array.isArray(profile.skills) && elements.wfCandidateSkills) {
+        elements.wfCandidateSkills.value = profile.skills.join(", ");
+      }
+      if (profile.summary && elements.wfCandidateSummary) elements.wfCandidateSummary.value = profile.summary;
+    }
+  } catch (err) {
+    console.warn("Could not fetch default candidate profile:", err);
+  }
+
+  if (elements.workflowRunModal) {
+    elements.workflowRunModal.classList.remove("hidden");
+  }
+}
+
+function closeWorkflowModal() {
+  if (elements.workflowRunModal) {
+    elements.workflowRunModal.classList.add("hidden");
+  }
+}
+
+function renderWorkflowBanner(run) {
+  if (!elements.workflowStatusBanner || !run) return;
+  elements.workflowStatusBanner.classList.remove("hidden", "status-paused", "status-success", "status-error");
+
+  const st = (run.status || "RUNNING").toUpperCase();
+  if (st === "RUNNING") {
+    elements.workflowBannerIcon.textContent = "⏳";
+    elements.workflowBannerTitle.textContent = `Running Live LangGraph Workflow (${run.thread_id})`;
+    elements.workflowBannerSubtitle.textContent = "Running trust verification, eligibility checks, JD matching, and AI application drafting...";
+    elements.workflowBannerActions.innerHTML = "";
+  } else if (st === "AWAITING_APPROVAL") {
+    elements.workflowStatusBanner.classList.add("status-paused");
+    elements.workflowBannerIcon.textContent = "✋";
+    const pending = run.pending_interrupts || [];
+    const firstPending = pending[0];
+    elements.workflowBannerTitle.textContent = `Workflow Paused for HITL Approval (${run.thread_id})`;
+    elements.workflowBannerSubtitle.textContent = firstPending
+      ? `Draft ${firstPending.application_id} (${firstPending.internship_id}) is awaiting your review.`
+      : "Application drafts generated and waiting for approval.";
+    elements.workflowBannerActions.innerHTML = firstPending
+      ? `<button class="btn btn-primary btn-sm" onclick="openDraftModal('${escapeHtml(firstPending.application_id)}')">Review Draft (${escapeHtml(firstPending.application_id)})</button>`
+      : "";
+  } else if (st === "COMPLETED") {
+    elements.workflowStatusBanner.classList.add("status-success");
+    elements.workflowBannerIcon.textContent = "✅";
+    elements.workflowBannerTitle.textContent = `Workflow Run Completed (${run.thread_id})`;
+    const count = (run.applications_created || []).length;
+    elements.workflowBannerSubtitle.textContent = run.workflow_message || `Processed ${count} application(s).`;
+    elements.workflowBannerActions.innerHTML = `<button class="btn btn-secondary btn-sm" onclick="hideWorkflowBanner()">Dismiss</button>`;
+  } else if (st === "BLOCKED_TRUST" || st === "FAILED" || st === "NO_MATCHES") {
+    elements.workflowStatusBanner.classList.add("status-error");
+    elements.workflowBannerIcon.textContent = st === "NO_MATCHES" ? "ℹ️" : "🚫";
+    elements.workflowBannerTitle.textContent = `Workflow ${st} (${run.thread_id})`;
+    elements.workflowBannerSubtitle.textContent = run.error || run.workflow_message || "Run ended without new drafts.";
+    elements.workflowBannerActions.innerHTML = `<button class="btn btn-secondary btn-sm" onclick="hideWorkflowBanner()">Dismiss</button>`;
+  }
+}
+
+function hideWorkflowBanner() {
+  if (elements.workflowStatusBanner) {
+    elements.workflowStatusBanner.classList.add("hidden");
+  }
+}
+
+async function pollWorkflowRun(threadId) {
+  if (workflowPollTimer) {
+    clearTimeout(workflowPollTimer);
+  }
+  try {
+    const res = await fetch(`/api/workflow/runs/${threadId}`);
+    if (!res.ok) return;
+    const run = await res.json();
+    renderWorkflowBanner(run);
+
+    if (run.status === "RUNNING") {
+      workflowPollTimer = setTimeout(() => pollWorkflowRun(threadId), 1200);
+    } else {
+      await Promise.all([fetchStats(), fetchInternships(), fetchApplications()]);
+      if (run.status === "AWAITING_APPROVAL") {
+        showToast("AI drafts ready and paused at HITL Approval gate!");
+      } else if (run.status === "FAILED") {
+        showToast(run.error || "Workflow run failed.", true);
+      } else {
+        showToast(`Workflow finished with status: ${run.status}`);
+      }
+    }
+  } catch (err) {
+    console.error("Polling workflow error:", err);
+  }
+}
+
+async function startLiveWorkflowRun() {
+  if (!elements.startWorkflowSubmitBtn || elements.startWorkflowSubmitBtn.disabled) return;
+  const origText = elements.startWorkflowSubmitBtn.innerHTML;
+  elements.startWorkflowSubmitBtn.disabled = true;
+  elements.startWorkflowSubmitBtn.innerHTML = "⏳ Starting...";
+
+  try {
+    const payload = {
+      resume: {
+        name: elements.wfCandidateName.value.trim(),
+        email: elements.wfCandidateEmail.value.trim(),
+        role: elements.wfCandidateRole.value.trim(),
+        experience: elements.wfCandidateExperience.value.trim(),
+        skills: elements.wfCandidateSkills.value,
+        summary: elements.wfCandidateSummary.value.trim(),
+      },
+      autonomous_mode: Boolean(elements.wfAutonomousMode && elements.wfAutonomousMode.checked),
+      background: true,
+    };
+
+    const targetId = elements.wfTargetInternship ? elements.wfTargetInternship.value : "";
+    if (targetId) {
+      payload.internship_ids = [targetId];
+    }
+
+    const res = await fetch("/api/workflow/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const run = await res.json();
+    if (!res.ok) throw new Error(run.error || "Failed to start workflow run.");
+
+    closeWorkflowModal();
+    renderWorkflowBanner(run);
+    pollWorkflowRun(run.thread_id);
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    elements.startWorkflowSubmitBtn.disabled = false;
+    elements.startWorkflowSubmitBtn.innerHTML = origText;
   }
 }
 
@@ -679,8 +945,33 @@ function setupEventListeners() {
     fetchInternships();
   });
 
-  // Sync button
+  // Sync & Live Workflow triggers
   elements.syncBtn.addEventListener("click", syncOpportunities);
+  if (elements.runWorkflowBtn) {
+    elements.runWorkflowBtn.addEventListener("click", () => openWorkflowModalForInternship(""));
+  }
+  if (elements.closeWorkflowModalBtn) {
+    elements.closeWorkflowModalBtn.addEventListener("click", closeWorkflowModal);
+  }
+  if (elements.cancelWorkflowModalBtn) {
+    elements.cancelWorkflowModalBtn.addEventListener("click", closeWorkflowModal);
+  }
+  if (elements.startWorkflowSubmitBtn) {
+    elements.startWorkflowSubmitBtn.addEventListener("click", startLiveWorkflowRun);
+  }
+  if (elements.workflowRunModal) {
+    elements.workflowRunModal.addEventListener("click", (e) => {
+      if (e.target === elements.workflowRunModal) closeWorkflowModal();
+    });
+  }
+  if (elements.submissionModeSelect) {
+    elements.submissionModeSelect.addEventListener("change", () => {
+      const val = elements.submissionModeSelect.value;
+      if (elements.webhookUrlGroup) {
+        elements.webhookUrlGroup.classList.toggle("hidden", val !== "webhook");
+      }
+    });
+  }
   elements.refreshAppsBtn.addEventListener("click", fetchApplications);
 
   // Modals close buttons
@@ -698,10 +989,83 @@ function setupEventListeners() {
   });
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  setupEventListeners();
+// ============================================================================
+// Authentication Check & Session Handling
+// ============================================================================
+
+async function checkAuthAndLoad() {
+  try {
+    const res = await fetch("/api/auth/status", { credentials: "same-origin" });
+    if (res.ok) {
+      const auth = await res.json();
+      if (auth.auth_required) {
+        if (!auth.authenticated) {
+          if (elements.loginModal) elements.loginModal.classList.remove("hidden");
+          if (elements.logoutBtn) elements.logoutBtn.classList.add("hidden");
+          return;
+        }
+        if (elements.logoutBtn) elements.logoutBtn.classList.remove("hidden");
+      }
+    }
+  } catch (err) {
+    console.warn("Auth status check skipped:", err);
+  }
   fetchStats();
   fetchInternships();
   fetchApplications();
+}
+
+async function performLogin() {
+  if (!elements.loginSubmitBtn) return;
+  const username = elements.loginUsernameInput ? elements.loginUsernameInput.value.trim() : "candidate";
+  const password = elements.loginPasswordInput ? elements.loginPasswordInput.value : "";
+
+  if (elements.loginErrorMsg) elements.loginErrorMsg.classList.add("hidden");
+
+  try {
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Sign-in failed.");
+
+    if (elements.loginModal) elements.loginModal.classList.add("hidden");
+    if (elements.logoutBtn && data.auth_required) elements.logoutBtn.classList.remove("hidden");
+    showToast("Signed in successfully.");
+    fetchStats();
+    fetchInternships();
+    fetchApplications();
+  } catch (err) {
+    if (elements.loginErrorMsg) {
+      elements.loginErrorMsg.textContent = err.message;
+      elements.loginErrorMsg.classList.remove("hidden");
+    }
+  }
+}
+
+async function performLogout() {
+  try {
+    await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+    if (elements.logoutBtn) elements.logoutBtn.classList.add("hidden");
+    if (elements.loginPasswordInput) elements.loginPasswordInput.value = "";
+    if (elements.loginModal) elements.loginModal.classList.remove("hidden");
+    showToast("Signed out.");
+  } catch (err) {
+    showToast("Logout failed.", true);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  setupEventListeners();
+  if (elements.loginSubmitBtn) {
+    elements.loginSubmitBtn.addEventListener("click", performLogin);
+  }
+  if (elements.logoutBtn) {
+    elements.logoutBtn.addEventListener("click", performLogout);
+  }
+  checkAuthAndLoad();
 });
 

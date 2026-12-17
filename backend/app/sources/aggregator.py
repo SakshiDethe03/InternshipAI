@@ -110,7 +110,11 @@ class InternshipSourceAggregator:
 def create_default_aggregator(
     include_mock: bool = True,
     include_greenhouse: bool = True,
+    include_lever: bool = True,
+    include_ashby: bool = True,
     board_tokens: Optional[List[str]] = None,
+    lever_slugs: Optional[List[str]] = None,
+    ashby_boards: Optional[List[str]] = None,
 ) -> InternshipSourceAggregator:
     """
     Factory creating a configured aggregator with standard sources registered.
@@ -129,6 +133,20 @@ def create_default_aggregator(
         except ModuleNotFoundError:
             from app.sources.greenhouse_source import GreenhouseSource
         sources.append(GreenhouseSource(board_tokens=board_tokens))
+
+    if include_lever:
+        try:
+            from sources.lever_source import LeverSource
+        except ModuleNotFoundError:
+            from app.sources.lever_source import LeverSource
+        sources.append(LeverSource(company_slugs=lever_slugs))
+
+    if include_ashby:
+        try:
+            from sources.ashby_source import AshbySource
+        except ModuleNotFoundError:
+            from app.sources.ashby_source import AshbySource
+        sources.append(AshbySource(board_names=ashby_boards))
 
     return InternshipSourceAggregator(sources)
 
